@@ -12,8 +12,10 @@ What you end up with:
 - **ly** login screen on tty1 that starts the **mango** Wayland compositor,
   with what mango's defaults expect: foot, rofi, sound (PipeWire),
   screenshots, clipboard history, portals, a keyring (or no desktop at all)
-- optionally **qutebrowser**, with mpv, yt-dlp, GStreamer, spell checking
-  and its PDF viewer
+- **Firefox**, which plays DRM-protected streams (Netflix, Spotify ...);
+  optionally **qutebrowser** too, with mpv, yt-dlp, GStreamer, spell
+  checking and its PDF viewer
+- the clock kept right by **chrony** (a wrong clock breaks every https site)
 - **NetworkManager** (`nmtui`) for Wi-Fi and wired networks, and enough tools
   to repair the system from its own console: vim, git, curl, ssh, w3m, disk
   tools
@@ -142,8 +144,9 @@ and runs on its own:
 1. partitions the disk (a 1 GiB EFI partition `ESP` and an ext4 root
    `sixos`), or, reusing it, cleans out everything but the Nix store,
    `/home` and `/root`
-2. writes `/etc/shadow`, the Wi-Fi networks and ssh host keys, and copies
-   this repository to `/etc/sixos` on the new disk (owned by root)
+2. writes `/etc/shadow`, the Wi-Fi networks and ssh host keys, and
+   `/etc/sixos` on the new disk: your host file, and which commit of this
+   repository builds it (owned by root)
 3. builds the system **directly into the disk's `/nix/store`**, so the
    downloads land on the disk, not in the live USB's memory
 4. copies the kernel and initrd to the ESP and installs GRUB (also at the
@@ -187,20 +190,17 @@ When it says it's done, type `reboot` and remove the USB stick.
 5. **tty2** (Ctrl+Alt+F2) has the boot log and a `login:` prompt for root.
    Without the desktop, that prompt is on tty1.
 
-**Your configuration** is the copy of this repository in **`/etc/sixos`**,
-sixos's `/etc/nixos`. It belongs to root, so changing it takes `doas`.
-This machine's settings are in `/etc/sixos/site/hosts/<host>.nix`:
+**Your configuration** is **`/etc/sixos`**, sixos's `/etc/nixos`. It holds
+this machine's settings, `hosts/<host>.nix`, and `sixos-laptop.json`,
+which names the commit of this repository that builds them. It belongs to
+root, so changing it takes `doas`:
 
 ```sh
-doas vim /etc/sixos/site/hosts/laptop.nix     # change something
+doas vim /etc/sixos/hosts/laptop.nix     # change something
 sixos-rebuild switch          # build it, switch to it, and boot it from now on
 ```
 
 Programs you add appear in `PATH` (and in rofi) as soon as `switch` is done.
-Commit your changes, so `git pull` merges the weekly updates into them:
-`doas git -C /etc/sixos commit -am "my settings"` (the first time, give root
-a name for commits: `doas git config --global user.name me` and
-`doas git config --global user.email me@example.com`).
 
 Useful commands:
 
@@ -219,13 +219,13 @@ from NixOS (infusions instead of modules, s6 instead of systemd).
 
 ## 5. Updating later
 
-Pull the latest tested pins, then rebuild:
-
 ```sh
-doas git -C /etc/sixos pull
-sixos-rebuild switch
+sixos-rebuild switch --update
 ```
 
+`--update` moves `/etc/sixos/sixos-laptop.json` to the newest commit of this
+repository's `main`, which has the latest tested pins (they only get there
+when the test passes), and builds with it. Your host file stays as it is.
 `switch` switches the running system to the new one, restarting only the
 services that changed. It also makes the new system the default for the
 next boot: it copies the kernel and initrd to the ESP and keeps the previous
@@ -257,12 +257,12 @@ ssh root@LAPTOP_IP "$(readlink -f result)/bin/deploy"
 Run it again and reuse the disk: it continues with what it already
 downloaded. "no internet connection": connect first (step 1). "has an
 error" after writing the host file: the message above it names the line;
-fix `site/hosts/<host>.nix` and run it again. If the live USB itself runs
+fix `site/hosts/<host>.nix` (in the clone) and run it again. If the live USB itself runs
 out of memory, it's before the disk was touched: use the minimal ISO, which
 leaves more memory free.
 
 **`nix-build` error: "host contains unknown top-level attrNames: ..."**
-A typo in `site/hosts/laptop.nix` or `nix/laptop.nix`. The allowed keys are in
+A typo in `/etc/sixos/hosts/laptop.nix` (`extra-config`). The allowed keys are in
 sixos's `types/default.nix` under `host-fields`.
 
 **The firmware doesn't show a "sixos" boot entry**
@@ -346,8 +346,9 @@ that matters, set a GRUB password (`grub-mkpasswd-pbkdf2`, then
 
 | path | what it is |
 | --- | --- |
-| [`site/hosts/laptop.nix`](site/hosts/laptop.nix) | **your** settings (the installer writes this file) |
-| [`nix/laptop.nix`](nix/laptop.nix) | the system configuration: network, rescue tools, doas, PAM, kernel, services |
+| [`site/hosts/laptop.nix`](site/hosts/laptop.nix) | a machine's settings. The installer writes yours here, then puts it in the new system's `/etc/sixos/hosts/` |
+| [`nix/etc-sixos.nix`](nix/etc-sixos.nix) | the installed system's `/etc/sixos/default.nix`: builds `hosts/` with the commit pinned in `sixos-laptop.json` |
+| [`nix/laptop.nix`](nix/laptop.nix) | the system configuration: network, rescue tools, doas, PAM, kernel, services, `sixos-rebuild` |
 | [`nix/desktop.nix`](nix/desktop.nix) | the desktop: mango's session, its programs and key bindings, qutebrowser |
 | [`docs/`](docs/README.md) | how to configure and use the installed system |
 | [`by-name/`](by-name) | services of this repository: NetworkManager, the D-Bus system bus, ... ([docs/services.md](docs/services.md)) |

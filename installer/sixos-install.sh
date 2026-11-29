@@ -34,8 +34,8 @@ Options:
                     and iwd's from older installs); everything else in / is
                     replaced
   --keep-passwords  with --keep: keep the passwords too, without asking
-  --copy DIR        copy DIR (this repository, the system's configuration)
-                    to /etc/sixos, owned by root
+  --copy DIR        copy DIR (the system's configuration: hosts/, default.nix
+                    and sixos-laptop.json) to /etc/sixos, owned by root
   --esp-size SIZE   size of the EFI partition (default 1GiB)
   --yes             don't ask before erasing the disk
   --no-nvram        don't add a firmware boot entry; only install GRUB at the
@@ -348,7 +348,6 @@ if [ -n "$COPY_DIR" ]; then
   # changed with doas
   rm -rf "$MNT/etc/sixos"
   cp -a "$COPY_DIR" "$MNT/etc/sixos"
-  rm -f "$MNT/etc/sixos"/result*
   chown -R 0:0 "$MNT/etc/sixos"
   chmod -R u+rwX,go+rX,go-w "$MNT/etc/sixos"
 fi

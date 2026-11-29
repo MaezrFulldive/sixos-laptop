@@ -15,6 +15,7 @@
 , desktop-pkgs
 , ca-file            # the https certificates
 , session-commands   # the host's extra session programs
+, firefox            # include Firefox (the default browser when it's here)
 , qutebrowser        # include qutebrowser and its helpers
 }:
 
@@ -22,6 +23,12 @@ let
   p = desktop-pkgs;
   dbus = p.dbus;
   sw = "/run/current-system/sw";
+
+  # what opens links: Firefox if it's installed, else qutebrowser
+  browser =
+    if firefox then { command = "firefox"; desktop-file = "firefox.desktop"; }
+    else if qutebrowser then { command = "qutebrowser"; desktop-file = "org.qutebrowser.qutebrowser.desktop"; }
+    else null;
 
   # Set before the session bus starts, so everything it starts on demand
   # (portals, the keyring) gets the same environment.  (ly sets PATH from its
@@ -37,8 +44,8 @@ let
     NIX_SSL_CERT_FILE = ca-file;
     EDITOR = "vim";
     TERMINAL = "foot";                      # for launchers starting terminal programs
-  } // lib.optionalAttrs qutebrowser {
-    BROWSER = "qutebrowser";
+  } // lib.optionalAttrs (browser != null) {
+    BROWSER = browser.command;
   };
 
   # PipeWire, then (once its socket exists) the session manager and the
@@ -161,21 +168,22 @@ let
       org.freedesktop.impl.portal.Inhibit=none
       org.freedesktop.impl.portal.Secret=gnome-keyring
     '';
-  } // lib.optionalAttrs qutebrowser {
-    "etc/xdg/mimeapps.list" = p.writeText "mimeapps.list" ''
+  } // lib.optionalAttrs (browser != null) {
+    "etc/xdg/mimeapps.list" = p.writeText "mimeapps.list" (''
       [Default Applications]
-      x-scheme-handler/http=org.qutebrowser.qutebrowser.desktop
-      x-scheme-handler/https=org.qutebrowser.qutebrowser.desktop
-      text/html=org.qutebrowser.qutebrowser.desktop
-      application/xhtml+xml=org.qutebrowser.qutebrowser.desktop
-      application/pdf=org.qutebrowser.qutebrowser.desktop
+      x-scheme-handler/http=${browser.desktop-file}
+      x-scheme-handler/https=${browser.desktop-file}
+      text/html=${browser.desktop-file}
+      application/xhtml+xml=${browser.desktop-file}
+      application/pdf=${browser.desktop-file}
+    '' + lib.optionalString qutebrowser ''
       video/mp4=mpv.desktop
       video/webm=mpv.desktop
       video/x-matroska=mpv.desktop
       audio/mpeg=mpv.desktop
       audio/flac=mpv.desktop
       audio/ogg=mpv.desktop
-    '';
+    '');
   });
 
   # qutebrowser with spell-checking dictionaries (turn them on with
@@ -216,7 +224,9 @@ in
     xdg-utils               # xdg-open
     brightnessctl
     adwaita-icon-theme hicolor-icon-theme
-  ]) ++ lib.optionals qutebrowser ([ qutebrowser-pkg ] ++ (with p; [
+  ]) ++ lib.optionals firefox [
+    p.firefox               # Widevine (DRM) comes as a download Firefox offers
+  ] ++ lib.optionals qutebrowser ([ qutebrowser-pkg ] ++ (with p; [
     mpv yt-dlp              # videos: `:spawn mpv {url}`, or `;v` hint + mpv
     gst_all_1.gstreamer gst_all_1.gst-plugins-base gst_all_1.gst-plugins-good
     gst_all_1.gst-plugins-bad gst_all_1.gst-plugins-ugly gst_all_1.gst-libav

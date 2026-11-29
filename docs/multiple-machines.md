@@ -1,24 +1,29 @@
-# Several machines in one repository
+# Several machines in one configuration
 
-One repository can describe all your machines. Each machine is one file in
-`site/hosts/`, and the file name is its host name:
+One configuration directory can describe all your machines. Each machine is
+one file in its `hosts/`, and the file name is its host name:
 
 ```
-site/hosts/laptop.nix     ->  nix-build -A hosts.laptop.configuration
-site/hosts/desktop.nix    ->  nix-build -A hosts.desktop.configuration
+/etc/sixos/hosts/laptop.nix     ->  nix-build /etc/sixos -A hosts.laptop.configuration
+/etc/sixos/hosts/desktop.nix    ->  nix-build /etc/sixos -A hosts.desktop.configuration
 ```
+
+`sixos-rebuild` builds the one named after the machine it runs on, so every
+machine can have the same `/etc/sixos`: keep it in git
+(`doas git -C /etc/sixos init`) and pull it onto each machine. (In a clone of
+sixos-laptop, `site/` is such a directory.)
 
 Settings can be shared at three levels, from most to least common:
 
 | shared by | where | NixOS equivalent |
 | --- | --- | --- |
-| every machine that uses this setup | `nix/laptop.nix` | a `common.nix` every host imports |
-| some machines ("roles") | `nix/roles/<role>.nix`, listed in each host's `extra-config` | `imports = [ ./roles/gaming.nix ]` |
-| every machine, unconditionally | `site/overlay.nix` | |
+| every machine that uses this setup | sixos-laptop's `nix/laptop.nix` (in a fork, see [configuring.md](configuring.md#where-things-are)) | a `common.nix` every host imports |
+| some machines ("roles") | `roles/<role>.nix`, listed in each host's `extra-config` | `imports = [ ./roles/gaming.nix ]` |
+| every machine, unconditionally | `overlay.nix` | |
 
 ## Add a machine
 
-Create `site/hosts/desktop.nix`:
+Create `hosts/desktop.nix`:
 
 ```nix
 args@{ laptop-host, ... }:
@@ -27,11 +32,11 @@ laptop-host args {
   username = "me";
   root-disk-modules = [ "ahci" "sd_mod" ];   # SATA disk
   desktop = true;
-  extra-packages = pkgs: with pkgs; [ firefox ];
+  extra-packages = pkgs: with pkgs; [ thunderbird ];
 }
 ```
 
-`laptop-host` is `nix/laptop.nix`: network, doas, the kernel, the base
+`laptop-host` is sixos-laptop's `nix/laptop.nix`: network, doas, the kernel, the base
 services and (with `desktop = true`) ly and mango, with the per-machine
 settings as arguments (they're listed and explained at the top of that
 file). Despite the name, nothing in it is laptop-only. A server is
@@ -52,7 +57,7 @@ anything in it. `host` is the finished host (sixos's `host-final`):
 
 ```nix
   extra-config = host: {
-    # a service: sixos's own, or one from this repository's by-name/
+    # a service: sixos's own, sixos-laptop's, or one from your by-name/
     targets.earlyoom.__assign = host.services.earlyoom { };
 
     # a kernel parameter
@@ -66,26 +71,26 @@ anything in it. `host` is the finished host (sixos's `host-final`):
 ## Roles: settings shared by some machines
 
 A role is a file holding an `extra-config` function. Several machines list
-it, which is what `imports` does on NixOS. `nix/roles/gaming.nix`:
+it, which is what `imports` does on NixOS. `roles/gaming.nix`, next to
+`hosts/`:
 
 ```nix
-host:
-let
-  desktop-pkgs = (import ../sources.nix).desktop-pkgs;
-in {
+{ sources, ... }:   # the host file's arguments
+host: {
   # programs: add them to `sw`, the system's package list
-  sw.__input.paths.__append = with desktop-pkgs; [ mangohud gamemode ];
+  sw.__input.paths.__append = with sources.desktop-pkgs; [ mangohud gamemode ];
 
   targets.earlyoom.__assign = host.services.earlyoom { min-free-percent = 10; };
 }
 ```
 
-Each machine that has the role lists it (several roles, in order):
+Each machine that has the role lists it (several roles, in order), passing
+on its own arguments (`args` in `args@{ laptop-host, ... }:`):
 
 ```nix
   extra-config = host: [
-    (import ../../nix/roles/gaming.nix host)
-    (import ../../nix/roles/dev.nix host)
+    (import ../roles/gaming.nix args host)
+    (import ../roles/dev.nix args host)
     { boot.kernel.params.__append = [ "quiet" ]; }   # this machine only
   ];
 ```
@@ -99,9 +104,9 @@ add up.
 prebuilt; `host.pkgs` is the older nixpkgs of the base system (see
 [sixos-for-nixos-users.md](sixos-for-nixos-users.md#how-this-repository-fits-around-sixos)).
 
-## Every machine: `site/overlay.nix`
+## Every machine: `overlay.nix`
 
-`site/overlay.nix` is a list of overlays over the whole site (all hosts at
+`overlay.nix`, next to `hosts/`, is a list of overlays over the whole site (all hosts at
 once). With `infuse` and `__values` ("each host"), something for every
 machine looks like this:
 
@@ -113,7 +118,7 @@ machine looks like this:
 ]
 ```
 
-Usually it's simpler to put shared things in `nix/laptop.nix`. The overlay
+Usually a role that every host lists is simpler. The overlay
 is for machines that don't use `laptop-host` at all (say, a server written
 from scratch), or for things that need to see every host, such as each
 host's address for the others' `/etc/hosts`:
@@ -126,7 +131,7 @@ sets a tag to true and gets that tag's overlays. `nix/laptop.nix` uses
 `tags.is-bootloader-grub` (which makes `deploy` copy the kernel and initrd
 to the EFI partition). sixos's own tags are in its `tags/` directory (CPU
 architectures, bootloaders, Apple Silicon...). You can define your own in
-`site/tags.nix`, but for your own groupings, roles (above) are simpler.
+`tags.nix`, but for your own groupings, roles (above) are simpler.
 
 ## Pushing updates from one machine to another
 
@@ -135,7 +140,7 @@ needs `sshd = true` on the receiving machine and an ssh key in its
 `/root/.ssh/authorized_keys` (the installer's `--ssh-key` puts one there):
 
 ```sh
-nix-build -A hosts.desktop.configuration
+nix-build /etc/sixos -A hosts.desktop.configuration
 nix copy --no-check-sigs --to ssh://root@desktop ./result
 ssh root@desktop "$(readlink -f result)/bin/deploy"
 ```

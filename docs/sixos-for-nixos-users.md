@@ -6,10 +6,11 @@
 | --- | --- |
 | systemd | s6 (supervises processes) + s6-rc (dependencies) + s6-linux-init (pid 1) |
 | the module system: `options`, `config`, `imports`, `mkIf`, `mkForce` | none. A machine is one plain attrset, changed with **infusions** (below) |
-| `configuration.nix` | `site/hosts/<name>.nix` |
+| `/etc/nixos/configuration.nix` | `/etc/sixos/hosts/<name>.nix` |
+| the channel (which nixpkgs) | `/etc/sixos/sixos-laptop.json` (which sixos-laptop, and with it which sixos and nixpkgs) |
 | `imports = [ ./foo.nix ]` | a list of infusions: `extra-config = host: [ (import ./foo.nix host) ]` ([multiple-machines.md](multiple-machines.md)) |
 | `services.foo.enable = true` | `targets.foo.__assign = host.services.foo { ...settings... }` |
-| `systemd.services.foo = { ... }` | a service file `by-name/fo/foo/service.nix` ([services.md](services.md)) |
+| `systemd.services.foo = { ... }` | a service file `/etc/sixos/by-name/fo/foo/service.nix` ([services.md](services.md)) |
 | `environment.systemPackages` | `sw` (here: the `extra-packages` setting) |
 | `environment.etc."foo".text` | `extra-configuration-links."etc/foo"` ([configuring.md](configuring.md#files-in-etc)) |
 | `users.users.me` | `users.me` |
@@ -18,10 +19,11 @@
 | udev | mdevd, with libudev-zero for programs that link libudev |
 | journald / `journalctl -u foo` | `/var/log/foo/current`, one directory per service |
 | `systemctl status/start/stop/restart foo` | `s6-svstat`, `s6-rc -u change`, `s6-rc -d change`, `s6-svc -r` ([table](configuring.md#services)) |
-| `nixos-rebuild switch` / `boot` / `test` | `sixos-rebuild switch` / `boot` / `test` (a small script: `nix-build -A hosts.<name>.configuration && doas ./result/bin/deploy`) |
+| `nixos-rebuild switch` / `boot` / `test` | `sixos-rebuild switch` / `boot` / `test` (a small script: `nix-build /etc/sixos -A hosts.<name>.configuration && doas ./result/bin/deploy`) |
+| `nixos-rebuild switch --upgrade` | `sixos-rebuild switch --update` |
 | `networking.networkmanager.enable` | always on here; `nmtui` |
 | generations in the boot menu | "sixos" and "sixos (fallback)" (the previous one) |
-| NixOS options search | the arguments at the top of each `service.nix`, and `nix/laptop.nix` |
+| NixOS options search | the arguments at the top of each `service.nix`, and sixos-laptop's `nix/laptop.nix` |
 
 There is no option documentation and no type checking of settings: a
 service's settings are the arguments of its `service.nix` function, and a
@@ -40,8 +42,8 @@ the way nixpkgs is built: by applying a list of overlays
 sixos supplies the first ones (defaults), your host file is one more, and
 sixos finishes with a few that compute the system from the result.
 
-`site/hosts/laptop.nix` is such an overlay. In this repository it is written
-as a call to `nix/laptop.nix`, which returns the overlay:
+`/etc/sixos/hosts/laptop.nix` is such an overlay. Here it is written as a
+call to sixos-laptop's `nix/laptop.nix`, which returns the overlay:
 
 ```nix
 args@{ laptop-host, ... }:
@@ -118,7 +120,8 @@ What this means coming from modules:
 
 - A **service** is a function, one per file:
   `by-name/<first two letters>/<name>/service.nix`. sixos's are in its own
-  `by-name/`; yours go in this repository's `by-name/`. On a host they're
+  `by-name/`, sixos-laptop's in its `by-name/`, and yours go in
+`/etc/sixos/by-name/`. On a host they're
   available, with their dependencies filled in, as `host.services.<name>`.
   A service does nothing until you make a target from it.
 - A **target** is something s6-rc starts: a service called with its
@@ -157,9 +160,12 @@ What this means coming from modules:
 
 ## How this repository fits around sixos
 
-- `default.nix` calls sixos with `site/` (the hosts), this repository's
-  `by-name/` (extra services), and a patched copy of upstream sixos
-  (`patches/sixos/`).
+- `/etc/sixos/default.nix` fetches the sixos-laptop commit pinned in
+  `sixos-laptop.json` and calls its `default.nix` with `/etc/sixos`. That
+  calls sixos with the hosts in `/etc/sixos/hosts/` (through `nix/site/`,
+  which also reads the optional `overlay.nix`, `globals.nix`, ...),
+  sixos-laptop's and your `by-name/` (extra services), and a patched copy
+  of upstream sixos (`patches/sixos/`).
 - Two nixpkgs are in play. `host.pkgs` is the older nixpkgs sixos is
   pinned to; the base system (busybox, s6, nix, doas) comes from it, because
   sixos patches some of those. `desktop-pkgs` is a current NixOS release;

@@ -4,7 +4,9 @@
 #   sudo ./scripts/install-on-live-usb
 #
 # It asks a few questions (every question has a flag, see --help), then:
-#   1. writes site/hosts/HOST.nix from the answers (disk driver detected)
+#   1. writes site/hosts/HOST.nix from the answers (disk driver detected),
+#      and the new system's /etc/sixos: that file, pinned to this commit of
+#      sixos-laptop
 #   2. erases and partitions the disk, or, when the disk already has sixos on
 #      it, reuses it: its Nix store (nothing is downloaded or built twice),
 #      /home, the passwords and the Wi-Fi networks
@@ -379,7 +381,7 @@ if [ -z "$USE_HOST_FILE" ]; then
 # This machine's settings.  The file name ("$HOST") is the host name.
 # Written by scripts/install-on-live-usb on $(date +%Y-%m-%d); change anything
 # here, then run \`sixos-rebuild switch\` (docs/configuring.md).
-# Everything else lives in ../../nix/laptop.nix.
+# Everything else is sixos-laptop's nix/laptop.nix.
 args@{ laptop-host, ... }:
 
 laptop-host args {
@@ -392,11 +394,13 @@ $uid_line
   # ly + mango and the desktop programs
   desktop = $DESKTOP;
 
+  # Firefox (the default browser, with DRM for streaming) comes with the
+  # desktop; \`firefox = false;\` leaves it out.
   # qutebrowser, with mpv + yt-dlp, GStreamer, spell checking and pdf.js
   qutebrowser = $QUTEBROWSER;
 
   # More programs, from nixpkgs (search on https://search.nixos.org/packages):
-  # extra-packages = pkgs: with pkgs; [ firefox ];
+  # extra-packages = pkgs: with pkgs; [ thunderbird ];
 
   # Programs that run while you're logged in (docs/services.md):
   # session-commands = [ "mako" ];
@@ -418,6 +422,61 @@ EOF
 fi
 
 # ---------------------------------------------------------------------------
+step "Writing /etc/sixos"
+# ---------------------------------------------------------------------------
+# The new system's configuration: only this machine's settings, and which
+# sixos-laptop builds them (this commit; \`sixos-rebuild --update\` moves it).
+if command -v git >/dev/null; then
+  GIT=(git)
+else
+  GIT=("$(nix-build "$ROOT" -A sources.desktop-pkgs.gitMinimal --no-out-link)/bin/git")
+fi
+# (the clone belongs to the live USB's user, this runs as root)
+GIT+=(-c "safe.directory=$ROOT" -C "$ROOT")
+REV=$("${GIT[@]}" rev-parse HEAD 2>/dev/null) \
+  || die "$ROOT is not a git clone of sixos-laptop: clone it with git (README.md, step 2)"
+URL=$("${GIT[@]}" remote get-url origin 2>/dev/null || true)
+case "$URL" in
+  git@*:*) URL=${URL#git@}; URL=https://${URL/://} ;;
+  https://*|http://*) ;;
+  *) URL=https://github.com/MaezrFulldive/sixos-laptop ;;
+esac
+URL=${URL%.git}
+BRANCH=$("${GIT[@]}" symbolic-ref --short -q HEAD || echo main)
+# the commit's files, as GitHub's $URL/archive/$REV.tar.gz has them: the
+# same hash, so the copy put in the new store below is what the pin fetches
+SRC=$WORKDIR/src/sixos-laptop
+mkdir -p "$SRC"
+"${GIT[@]}" archive "$REV" | tar -x -C "$SRC"
+SHA256=$(nix-hash --type sha256 --base32 "$SRC")
+CONF=$WORKDIR/etc-sixos
+mkdir -p "$CONF/hosts"
+cp "$HOST_FILE" "$CONF/hosts/"
+for f in overlay.nix globals.nix subnets.nix tags.nix by-name; do
+  [ ! -e "$ROOT/site/$f" ] || cp -r "$ROOT/site/$f" "$CONF/"
+done
+cp "$ROOT/nix/etc-sixos.nix" "$CONF/default.nix"
+cat > "$CONF/sixos-laptop.json" <<EOF
+{
+  "url": "$URL",
+  "branch": "$BRANCH",
+  "rev": "$REV",
+  "sha256": "$SHA256"
+}
+EOF
+(cd "$CONF" && find . -type f | sort | sed 's|^\./|    /etc/sixos/|')
+note "sixos-laptop: $REV ($URL, $BRANCH)"
+if [ -n "$("${GIT[@]}" status --porcelain -- . ':!site' 2>/dev/null)" ]; then
+  note "warning: $ROOT has changes that aren't committed (\`git status\`).  They are"
+  note "in the system installed now, but /etc/sixos pins the commit, without them:"
+  note "the next \`sixos-rebuild\` leaves them out (unless given --source DIR)."
+fi
+if [ -z "$("${GIT[@]}" branch -r --contains "$REV" 2>/dev/null)" ]; then
+  note "warning: $REV isn't pushed to $URL (as far as this clone knows): the new"
+  note "system has a copy, but can't fetch it again once that is garbage collected."
+fi
+
+# ---------------------------------------------------------------------------
 step "Building the installer"
 # ---------------------------------------------------------------------------
 if [ -z "$INSTALLER" ]; then
@@ -426,7 +485,7 @@ fi
 echo "installer: $INSTALLER"
 if [ -z "$SYSTEM" ]; then
   step "Checking site/hosts/$HOST.nix"
-  nix-instantiate "$ROOT" -A "hosts.$HOST.configuration" >/dev/null \
+  nix-instantiate "$CONF" --arg sixos-laptop "$ROOT" -A "hosts.$HOST.configuration" >/dev/null \
     || die "site/hosts/$HOST.nix has an error (above).  Fix it and run this again; the disk was not changed."
 fi
 
@@ -436,12 +495,16 @@ step "Preparing $DISK"
 PASS=(--disk "$DISK" --user "$USERNAME" --uid "$USER_UID")
 [ -z "$NO_NVRAM" ] || PASS+=(--no-nvram)
 [ -z "$SSH_KEY" ] || PASS+=(--ssh-key "$SSH_KEY")
-PREPARE=(--phase prepare --yes --copy "$ROOT" --wifi-list "$WIFI_LIST")
+PREPARE=(--phase prepare --yes --copy "$CONF" --wifi-list "$WIFI_LIST")
 if [ "$MODE" = keep ]; then
   PREPARE+=(--keep)
   [ -z "$KEEP_PASSWORDS" ] || PREPARE+=(--keep-passwords)
 fi
 "$INSTALLER/bin/sixos-install" "${PASS[@]}" "${PREPARE[@]}"
+# the pinned sixos-laptop, so the first \`sixos-rebuild\` needs no download
+PINNED=$(nix-store --store "$MNT" --add-fixed --recursive sha256 "$SRC")
+[ "$PINNED" = "$(nix-store --print-fixed-path --recursive sha256 "$SHA256" sixos-laptop)" ] \
+  || die "the copy of sixos-laptop in the new store is $PINNED, not what the pin names"
 
 # ---------------------------------------------------------------------------
 step "Building the system into $MNT/nix/store"
@@ -455,7 +518,7 @@ else
   WORK=$MNT/nix/install-tmp
   mkdir -p "$WORK/build" "$WORK/cache"
   SYSTEM=$(TMPDIR=$WORK/build XDG_CACHE_HOME=$WORK/cache \
-    nix-build "$ROOT" -A "hosts.$HOST.configuration" --store "$MNT" --no-out-link \
+    nix-build "$CONF" --arg sixos-laptop "$ROOT" -A "hosts.$HOST.configuration" --store "$MNT" --no-out-link \
     --option max-jobs auto --option cores 0) \
     || die "the build failed (above).  Fix the cause (often the network), then run this again and reuse the disk: nothing downloaded so far is lost."
   [ -n "$SYSTEM" ] || die "the build printed no store path"
@@ -475,8 +538,8 @@ chown "$USER_UID:$USER_UID" "$MNT/home/$USERNAME/sixos-install.log"
 step "Done"
 note "Remove the USB stick and reboot (\`reboot\`)."
 if [ "$DESKTOP" = true ]; then note "Log in on ly (tty1); a text console with a root login is on tty2."; fi
-note "Your configuration is /etc/sixos: change site/hosts/$HOST.nix there (with"
-note "doas), then run \`sixos-rebuild switch\` (docs/configuring.md).  Wi-Fi: \`nmtui\`."
+note "Your configuration is /etc/sixos: change hosts/$HOST.nix there (with doas),"
+note "then run \`sixos-rebuild switch\` (docs/configuring.md).  Wi-Fi: \`nmtui\`."
 if [ -n "$OLD_HOME_COPY" ]; then
   note "(~/sixos-laptop, the configuration's old place, is still there; it isn't used any more)"
 fi

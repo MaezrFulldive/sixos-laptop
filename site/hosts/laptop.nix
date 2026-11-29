@@ -1,7 +1,7 @@
 # This machine's settings.  The file name ("laptop") is the host name.
 # scripts/install-on-live-usb writes this file from your answers; change
 # anything here, then run `sixos-rebuild switch` (docs/configuring.md).
-# Everything else lives in ../../nix/laptop.nix.
+# Everything else is sixos-laptop's nix/laptop.nix.
 args@{ laptop-host, ... }:
 
 laptop-host args {
@@ -17,8 +17,11 @@ laptop-host args {
   # qutebrowser, with mpv + yt-dlp, GStreamer, spell checking and pdf.js
   qutebrowser = true;
 
+  # Firefox (the default browser, with DRM for streaming) comes with the
+  # desktop; `firefox = false;` leaves it out.
+
   # More programs, from nixpkgs (search on https://search.nixos.org/packages):
-  # extra-packages = pkgs: with pkgs; [ firefox ];
+  # extra-packages = pkgs: with pkgs; [ thunderbird ];
 
   # Programs that run while you're logged in (docs/services.md):
   # session-commands = [ "mako" ];

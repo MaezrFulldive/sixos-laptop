@@ -13,9 +13,11 @@ says which command to run.
 
 ## A service of your own
 
-Services live in `by-name/<first two letters>/<name>/service.nix`, in this
-repository (sixos's own are in [its `by-name/`](https://codeberg.org/amjoseph/sixos/src/branch/master/by-name),
-look there first). A complete example, [`by-name/ea/earlyoom/service.nix`](../by-name/ea/earlyoom/service.nix):
+Services live in `by-name/<first two letters>/<name>/service.nix`. Yours go
+in your configuration, `/etc/sixos/by-name/` (sixos's own are in
+[its `by-name/`](https://codeberg.org/amjoseph/sixos/src/branch/master/by-name)
+and sixos-laptop's in [its `by-name/`](../by-name): look there first).
+A complete example, sixos-laptop's [`by-name/ea/earlyoom/service.nix`](../by-name/ea/earlyoom/service.nix):
 
 ```nix
 # arguments sixos fills in, then the settings you may pass
@@ -36,7 +38,7 @@ six.mkFunnel {                      # a long-running, supervised process
 }
 ```
 
-Turn it on in `site/hosts/<machine>.nix`:
+Turn it on in `hosts/<machine>.nix`:
 
 ```nix
   extra-config = host: {
@@ -48,7 +50,8 @@ After `deploy`, it is running (`doas s6-svstat /run/service/earlyoom`), it
 starts at every boot, and its output is in `/var/log/earlyoom/current`.
 
 The arguments a service function can ask for: `pkgs` (the base nixpkgs;
-desktop programs are better taken from `(import ../../../nix/sources.nix).desktop-pkgs`),
+for a desktop program, take it as a setting, like `package` above, and pass
+`sources.desktop-pkgs.<program>` from the host file),
 `six` (the constructors below), `targets` (other services, for `after`),
 `services`, `host` (the whole machine, e.g. `host.users.me.uid`), `lib`.
 
@@ -113,7 +116,7 @@ s6 restarts it if it crashes:
 ## Programs that run with your session
 
 `systemd --user` doesn't exist. Programs that should run while you're logged
-in go in `session-commands` in `site/hosts/<machine>.nix`; the programs
+in go in `session-commands` in `hosts/<machine>.nix`; the programs
 themselves go in `extra-packages`:
 
 ```nix
@@ -154,6 +157,7 @@ Session programs log to `~/ly-session.log` (ly's session log), if anywhere.
 | **journald** | per-service logs in `/var/log/<name>/`; `/dev/log` goes to the `syslog` service (`/var/log/syslog/`) | `s6-tai64nlocal < /var/log/NAME/current` |
 | **tmpfiles.d** | none | `mkdir = { ... };` in the service, or a oneshot |
 | **https certificates** (`/etc/ssl`, `SSL_CERT_FILE`) | Mozilla's list from `cacert`, in `/etc/ssl` and `$SSL_CERT_FILE`, as on NixOS | nothing |
+| **timesyncd** | **chrony** (the `chrony` target), from pool.ntp.org; it also keeps the hardware clock right | nothing; `chronyc tracking` shows how far off the clock is |
 | **resolved** | NetworkManager writes each network's DNS servers to `/etc/resolv.conf` | nothing |
 | **NetworkManager** | NetworkManager, with wpa_supplicant and libudev-zero ([`by-name/ne/networkmanager`](../by-name/ne/networkmanager/service.nix)) | `nmtui`; [configuring.md](configuring.md#network-and-wi-fi). No dispatcher scripts, no VPN plugins. |
 | **`/usr/bin/foo`**, FHS paths | only `/bin/sh` and `/usr/bin/env` exist, as on NixOS | Same answers as on NixOS: `steam-run` or `buildFHSEnv` for prebuilt binaries, `appimage-run` for AppImages. |

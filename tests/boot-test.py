@@ -260,10 +260,10 @@ check(f"grep -q '^{args.user}:x:' /etc/passwd", "/etc/passwd points at /etc/shad
 check("test ! -e /run/current-system/etc/shadow", "no password hashes in the Nix store")
 check(f"test \"$(stat -c %u /run/user/{args.uid})\" = {args.uid}", "/run/user/<uid> exists")
 check("grep -qx 'permit :wheel' /etc/doas.conf", "doas.conf requires a password")
-check("test \"$(stat -c %U /etc/sixos/pins.json)\" = root && test -f /etc/sixos/site/hosts/testvm.nix",
-      "the configuration was copied to /etc/sixos, owned by root")
-check("test ! -e /etc/sixos/result && test ! -L /etc/sixos/result",
-      "the configuration copy has no result links")
+check("test \"$(stat -c %U /etc/sixos/hosts/testvm.nix)\" = root && test -f /etc/sixos/default.nix && test -f /etc/sixos/sixos-laptop.json",
+      "the configuration is in /etc/sixos, owned by root")
+check("test ! -e /etc/sixos/nix && test ! -e /etc/sixos/site",
+      "/etc/sixos has only the configuration, not all of sixos-laptop")
 check("grep -q ssh-ed25519 /root/.ssh/authorized_keys", "the --ssh-key was installed")
 check("ls /run/booted-system/firmware/lib/firmware/iwlwifi-*.zst | head -n 1 | grep -q zst",
       "the firmware is zstd-compressed")
@@ -293,6 +293,8 @@ check("sixos-rebuild --help | grep -q switch", "sixos-rebuild runs", soft=True)
 check("grep -qx 'source=/etc/mango/sixos.conf' /etc/mango/config.conf", "mango's config includes sixos.conf", soft=True)
 check("grep -q 'BEGIN CERTIFICATE' /etc/ssl/certs/ca-certificates.crt && grep -q 'BEGIN CERTIFICATE' /etc/ssl/cert.pem",
       "/etc/ssl has the https certificates")
+check("pidof chronyd && sleep 3 && pidof chronyd && test \"$(stat -c %U /run/chrony)\" = _chrony",
+      "chronyd keeps the clock right (and keeps running)", soft=True)
 check("tr '\\0' ' ' < /proc/$(pidof nix-daemon | cut -d' ' -f1)/cmdline | grep -q 'ssl-cert-file /run/current-system/etc/ssl/certs/ca-certificates.crt'",
       "the nix-daemon knows where the certificates are")
 # a system installed before /etc/ssl existed gets it from the etc-ssl target
@@ -318,9 +320,8 @@ logout()
 
 login(args.user, args.user_password)
 check("test \"$(id -un)\" = " + args.user, "user logged in with their password")
-check("! touch /etc/sixos/site/hosts/testvm.nix 2>/dev/null && ! touch /etc/sixos/new 2>/dev/null",
+check("! touch /etc/sixos/hosts/testvm.nix 2>/dev/null && ! touch /etc/sixos/new 2>/dev/null",
       "the user can't change /etc/sixos without doas")
-check("git -C /etc/sixos status --short", "git works in /etc/sixos as the user (no 'dubious ownership')", soft=True)
 check("nmcli -t general permissions | grep -q '^org.freedesktop.NetworkManager.network-control:yes$'",
       "the user may change the network (nmtui) without doas", soft=True)
 check("test \"$SSL_CERT_FILE\" = /run/current-system/etc/ssl/certs/ca-certificates.crt && test \"$NIX_SSL_CERT_FILE\" = \"$SSL_CERT_FILE\"",
@@ -416,6 +417,9 @@ else:
         print("\n### ok: qutebrowser runs", flush=True)
     else:
         soft_fail("qutebrowser --version did not work")
+    check(as_user("timeout 60 firefox --version | grep -q 'Mozilla Firefox'"), "Firefox runs", 90, soft=True)
+    check("grep -qx 'x-scheme-handler/https=firefox.desktop' /run/current-system/sw/etc/xdg/mimeapps.list",
+          "Firefox opens links", soft=True)
     check("tr '\\0' '\\n' < /proc/$(pidof mango | cut -d' ' -f1)/environ | grep -qx 'XDG_DATA_DIRS=/run/current-system/sw/share'",
           "the session has XDG_DATA_DIRS")
     check("tr '\\0' '\\n' < /proc/$(pidof mango | cut -d' ' -f1)/environ | grep -qx 'SSL_CERT_FILE=/run/current-system/etc/ssl/certs/ca-certificates.crt'",

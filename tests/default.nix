@@ -24,13 +24,17 @@
 #      - poweroff powers the machine off (rather than rebooting it)
 #    It saves the serial log and a screenshot in its output.
 # 3. `generated-host`: the host file the installer wrote in 1a evaluates.
+# 4. `etc-sixos`: the /etc/sixos the installer wrote in 1b (default.nix,
+#    sixos-laptop.json, hosts/testvm.nix) evaluates, with this checkout as
+#    its sixos-laptop.
 #
 # The test machine is tests/site/hosts/testvm.nix: nix/laptop.nix with
-# settings for the virtual hardware.
+# settings for the virtual hardware.  (tests/site is a configuration
+# directory like /etc/sixos, with hosts/ only.)
 { }:
 
 let
-  repo = import ../. { site-dir = ./site; };
+  repo = import ../. { config-dir = ./site; };
   inherit (repo.sources) desktop-pkgs;
   pkgs = desktop-pkgs;
   inherit (pkgs) lib;
@@ -77,8 +81,9 @@ let
 
     # a stand-in for the repository, with a result link that must not be copied
     R=$TMPDIR/sixos-laptop
-    mkdir -p $R/scripts $R/site/hosts
+    mkdir -p $R/scripts $R/site/hosts $R/nix
     cp ${../scripts/install-on-live-usb} $R/scripts/install-on-live-usb
+    cp ${../nix/etc-sixos.nix} $R/nix/etc-sixos.nix
     cp ${../pins.json} $R/pins.json
     # a host file as the installer writes it (the system itself is the
     # prebuilt tests/site/hosts/testvm.nix)
@@ -124,7 +129,15 @@ let
     test ! -e /mnt/etc/iwd
     grep -q '^psk=old-passphrase$' /mnt/etc/NetworkManager/system-connections/OldNet.nmconnection
     grep -q '^psk=test-passphrase$' /mnt/etc/NetworkManager/system-connections/TestNet.nmconnection
-    test "$(stat -c %U /mnt/etc/sixos/pins.json)" = root
+    # /etc/sixos: this machine's settings and the pin, nothing else
+    test "$(cd /mnt/etc/sixos && find . -type f | sort | tr '\n' ' ')" = "./default.nix ./hosts/testvm.nix ./sixos-laptop.json "
+    test "$(stat -c %U /mnt/etc/sixos/hosts/testvm.nix)" = root
+    grep -q "\"rev\": \"$(git -C $R rev-parse HEAD)\"" /mnt/etc/sixos/sixos-laptop.json
+    # the pinned commit is in the new store, under the path fetchTarball expects
+    sha256=$(sed -n 's/.*"sha256": "\(.*\)".*/\1/p' /mnt/etc/sixos/sixos-laptop.json)
+    pinned=$(nix-store --print-fixed-path --recursive sha256 $sha256 sixos-laptop)
+    test -f /mnt$pinned/scripts/install-on-live-usb
+    cp -r /mnt/etc/sixos $out/etc-sixos
     # for the boot test's `deploy` of an updated configuration
     nix --extra-experimental-features nix-command copy --no-check-sigs --to /mnt ${updated-system}
     umount /mnt
@@ -134,9 +147,7 @@ let
   # The host file the installer wrote must evaluate.  (Evaluating it means
   # reading the install's output, i.e. import-from-derivation.)
   generated-site = pkgs.runCommand "sixos-test-generated-site" { } ''
-    cp -r ${./site} $out
-    chmod -R u+w $out
-    rm $out/hosts/*
+    mkdir -p $out/hosts
     cp ${install}/gen.nix $out/hosts/gen.nix
   '';
   # sixos reads a site only from a path value; reading a file from the
@@ -146,7 +157,13 @@ let
     (/. + builtins.unsafeDiscardStringContext "${generated-site}");
   generated-host = pkgs.writeText "sixos-test-generated-host-evaluates"
     (builtins.unsafeDiscardOutputDependency
-      (import ../. { site-dir = generated-site-path; }).hosts.gen.configuration.drvPath);
+      (import ../. { config-dir = generated-site-path; }).hosts.gen.configuration.drvPath);
+
+  # The installed /etc/sixos, built with this checkout instead of the
+  # stand-in commit its pin names
+  etc-sixos = pkgs.writeText "sixos-test-etc-sixos-evaluates"
+    (builtins.unsafeDiscardOutputDependency
+      (import "${install}/etc-sixos" { sixos-laptop = ../.; }).hosts.testvm.configuration.drvPath);
 
   boot = pkgs.runCommand "sixos-test-boot" {
     nativeBuildInputs = [ pkgs.qemu_kvm pkgs.python3 ];
@@ -169,7 +186,7 @@ let
 
 in
 {
-  inherit install boot system updated-system generated-host;
+  inherit install boot system updated-system generated-host etc-sixos;
 
   # the real laptop configuration must evaluate and build too
   laptop = (import ../. { }).hosts.laptop.configuration;
@@ -177,6 +194,7 @@ in
   all = pkgs.linkFarm "sixos-laptop-tests" {
     boot = boot;
     generated-host = generated-host;
+    etc-sixos = etc-sixos;
     laptop = (import ../. { }).hosts.laptop.configuration;
   };
 }

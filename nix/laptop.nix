@@ -1,8 +1,9 @@
-# The sixos host configuration shared by every machine in site/hosts/:
+# The sixos host configuration shared by every machine in hosts/ (of
+# /etc/sixos, or of site/ here):
 # networking (NetworkManager), the tools to repair a system from its own
 # console, and optionally the desktop (ly + mango, nix/desktop.nix).
 #
-# site/hosts/<name>.nix calls this with the settings that differ from machine
+# hosts/<name>.nix calls this with the settings that differ from machine
 # to machine (user name, disk driver, desktop or not).  The automated test
 # calls it with settings for a QEMU virtual machine
 # (tests/site/hosts/testvm.nix), so the test boots exactly this configuration.
@@ -10,7 +11,7 @@
 # arguments sixos passes to every file in site/
 { lib, infuse, sources, ... }:
 
-# settings, from site/hosts/<name>.nix
+# settings, from hosts/<name>.nix
 { username
 , uid ? 1000
 
@@ -22,8 +23,13 @@
   # machine boots to a text login on tty1.
 , desktop ? true
 
+  # Firefox, the default browser when it's installed (needs desktop).  It
+  # plays DRM-protected streams (Netflix, Spotify, Disney+ ...): the first
+  # such site asks to enable DRM, and Firefox downloads Google's Widevine.
+, firefox ? desktop
+
   # qutebrowser, with mpv + yt-dlp for videos, GStreamer, spell checking and
-  # its PDF viewer (needs desktop)
+  # its PDF viewer (needs desktop).  It can't play DRM-protected streams.
 , qutebrowser ? false
 
   # the console that shows kernel messages and the rescue `login:` prompt
@@ -33,7 +39,7 @@
   # extra NetworkManager.conf settings, e.g. { main.dns = "none"; }
 , networkmanager-settings ? { }
 
-  # extra programs from nixpkgs-desktop, e.g. `pkgs: [ pkgs.firefox ]`
+  # extra programs from nixpkgs-desktop, e.g. `pkgs: [ pkgs.thunderbird ]`
 , extra-packages ? (pkgs: [ ])
 
   # extra settings for /etc/ly/config.ini
@@ -83,7 +89,7 @@ let
   ca-file = "/run/current-system/etc/ssl/certs/ca-certificates.crt";
 
   desktop-cfg = import ./desktop.nix {
-    inherit lib desktop-pkgs ca-file session-commands qutebrowser;
+    inherit lib desktop-pkgs ca-file session-commands firefox qutebrowser;
   };
 
   # D-Bus policies for the system bus (who may own and call which names)
@@ -98,6 +104,7 @@ let
   rescue-tools = with desktop-pkgs; [
     networkmanager wpa_supplicant iw      # nmtui, nmcli, wpa_cli, iw
     git curl openssh rsync                # ssh/scp (the client only)
+    chrony                                # chronyc tracking: is the clock right?
     nano htop tmux file tree jq ripgrep ncdu lsof
     w3m                                   # a text web browser (captive portals, docs)
     util-linux e2fsprogs dosfstools gptfdisk parted efibootmgr   # disks and boot
@@ -106,15 +113,16 @@ let
   ];
 
   # `sixos-rebuild switch` and friends: build this machine's configuration
-  # from /etc/sixos and switch to it (docs/configuring.md).
+  # (/etc/sixos: hosts/<host>.nix, with the sixos-laptop pinned in
+  # sixos-laptop.json) and switch to it (docs/configuring.md).
+  coreutils = desktop-pkgs.coreutils;
   sixos-rebuild = desktop-pkgs.writeShellScriptBin "sixos-rebuild" ''
     set -eu
     usage() {
       cat <<'EOF'
-    Usage: sixos-rebuild ACTION [--host NAME]
+    Usage: sixos-rebuild ACTION [--host NAME] [--update | --source DIR]
 
-    Builds this machine's configuration from /etc/sixos (or $SIXOS_CONFIG),
-    then:
+    Builds this machine's configuration, /etc/sixos (or $SIXOS_CONFIG), then:
 
       switch        switch to it now, and boot it from now on
       boot          boot it from the next boot on
@@ -122,17 +130,35 @@ let
       build         only build it (prints its store path)
       dry-activate  show which services would start, stop or restart
 
+      migrate       turn an /etc/sixos from an older install (a whole copy of
+                    sixos-laptop) into one with only this machine's settings,
+                    pinned to the newest sixos-laptop.  The old one is kept
+                    as /etc/sixos.old.
+
+    Options:
+      --host NAME   build hosts/NAME.nix (default: the machine's host name)
+      --update      first move the pin in sixos-laptop.json to the newest
+                    commit of its branch: the latest tested sixos and nixpkgs.
+                    switch, boot and test save the new pin.
+      --source DIR  build with the sixos-laptop in DIR (a checkout) instead of
+                    the pinned one, e.g. to try a change to its nix/laptop.nix
+
     Run it as your user: it builds as you and asks doas for the step that
     needs root.  If ly changed, `switch` restarts it, which ends your mango
     session: use `boot` and reboot instead.
     EOF
     }
+    die() { echo "sixos-rebuild: $*" >&2; exit 1; }
+
     action=''${1:-}
     [ $# -gt 0 ] && shift
     host=$(cat /proc/sys/kernel/hostname)
+    update=""; source=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --host) host=$2; shift 2 ;;
+        --update) update=1; shift ;;
+        --source) source=$2; shift 2 ;;
         *) usage >&2; exit 1 ;;
       esac
     done
@@ -141,14 +167,13 @@ let
       boot) step=nextboot ;;
       test) step=activate ;;
       dry-activate) step=dry-activate ;;
-      build) step= ;;
+      build|migrate) step= ;;
       -h|--help|help) usage; exit 0 ;;
       *) usage >&2; exit 1 ;;
     esac
-    if [ "$(id -u)" = 0 ]; then
-      echo "sixos-rebuild: run it as your user, not with doas (it uses doas itself)" >&2
-      exit 1
-    fi
+    [ "$(id -u)" != 0 ] || die "run it as your user, not with doas (it uses doas itself)"
+    [ -z "$update" ] || [ -z "$source" ] || die "--update and --source don't go together"
+
     if [ -n "''${SIXOS_CONFIG:-}" ]; then
       config=$SIXOS_CONFIG
     elif [ -d /etc/sixos ]; then
@@ -156,14 +181,138 @@ let
     else
       config=$HOME/sixos-laptop   # installs from before /etc/sixos
     fi
-    [ -f "$config/site/hosts/$host.nix" ] \
-      || { echo "sixos-rebuild: there is no $config/site/hosts/$host.nix (use --host, or set SIXOS_CONFIG)" >&2; exit 1; }
-    echo "building hosts.$host.configuration from $config"
+    # older installs: a whole copy of sixos-laptop, with the settings in site/
+    old_layout=
+    if [ -f "$config/nix/laptop.nix" ] && [ -d "$config/site/hosts" ]; then old_layout=1; fi
+
+    tmp=
+    cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; }
+    trap cleanup EXIT
+
+    # fetch_newest URL BRANCH: sets rev, sha256 and src (the source, fetched
+    # into the store under the name the pin's fetchTarball uses)
+    fetch_newest() {
+      local out
+      rev=$(${desktop-pkgs.git}/bin/git ls-remote "$1" "refs/heads/$2" | cut -f1)
+      [ -n "$rev" ] || die "found no branch $2 at $1"
+      echo "fetching sixos-laptop $rev (the newest commit of $2 at $1)"
+      out=$(nix-prefetch-url --unpack --print-path --name sixos-laptop "$1/archive/$rev.tar.gz") \
+        || die "could not fetch $1/archive/$rev.tar.gz"
+      sha256=$(echo "$out" | sed -n 1p)
+      src=$(echo "$out" | sed -n 2p)
+    }
+    # write_pin FILE URL BRANCH REV SHA256
+    write_pin() {
+      ${desktop-pkgs.jq}/bin/jq -n --arg url "$2" --arg branch "$3" --arg rev "$4" --arg sha256 "$5" \
+        '{$url, $branch, $rev, $sha256}' > "$1"
+    }
+
+    if [ "$action" = migrate ]; then
+      [ -n "$old_layout" ] || die "$config is not a whole copy of sixos-laptop: there is nothing to migrate"
+      [ -f "$config/site/hosts/$host.nix" ] || die "there is no $config/site/hosts/$host.nix (use --host)"
+      [ ! -e /etc/sixos.old ] || die "/etc/sixos.old exists: move it away first"
+      tmp=$(mktemp -d)
+      new=$tmp/etc-sixos
+      mkdir -p "$new/hosts"
+      cp "$config/site/hosts/$host.nix" "$new/hosts/"
+      # settings for every machine, unless they are the empty defaults
+      for f in overlay globals subnets tags; do
+        [ -f "$config/site/$f.nix" ] || continue
+        case "$(cat "$config/site/$f.nix")" in
+          '{ ... }: { }'|'{ ... }: [ ]') ;;
+          *) cp "$config/site/$f.nix" "$new/" ;;
+        esac
+      done
+      cp ${./etc-sixos.nix} "$new/default.nix"
+      chmod 644 "$new/default.nix"
+      # the repository the old copy came from, as an https URL
+      url=$(${desktop-pkgs.git}/bin/git -C "$config" remote get-url origin 2>/dev/null || true)
+      case "$url" in
+        git@*:*) url=''${url#git@}; url=https://''${url/://} ;;
+        https://*|http://*) ;;
+        *) url=https://github.com/MaezrFulldive/sixos-laptop ;;
+      esac
+      url=''${url%.git}
+      branch=$(${desktop-pkgs.git}/bin/git -C "$config" symbolic-ref --short -q HEAD || echo main)
+      fetch_newest "$url" "$branch"
+      write_pin "$new/sixos-laptop.json" "$url" "$branch" "$rev" "$sha256"
+      echo "checking the new configuration"
+      nix-instantiate "$new" -A "hosts.$host.configuration" --arg sixos-laptop "$src" >/dev/null 2>"$tmp/err" \
+        || { cat "$tmp/err" >&2; die "hosts/$host.nix does not work with the newest sixos-laptop (above); nothing was changed"; }
+      if [ -e /etc/sixos ]; then
+        echo "moving /etc/sixos to /etc/sixos.old, and the new configuration to /etc/sixos"
+      else
+        echo "writing the new configuration to /etc/sixos ($config stays as it is)"
+      fi
+      doas ${pkgs.runtimeShell} -c '
+        set -e
+        [ ! -e /etc/sixos ] || ${coreutils}/bin/mv /etc/sixos /etc/sixos.old
+        ${coreutils}/bin/cp -r "$1" /etc/sixos
+        ${coreutils}/bin/chown -R 0:0 /etc/sixos
+        ${coreutils}/bin/chmod -R u+rwX,go+rX,go-w /etc/sixos
+      ' sh "$new"
+      echo
+      echo "/etc/sixos is now:"
+      (cd /etc/sixos && find . -type f | sort)
+      echo "Run \`sixos-rebuild switch\` to build from it.  Once that works, the old copy"
+      echo "can go: \`doas rm -r /etc/sixos.old\`"
+      exit 0
+    fi
+
+    if [ -n "$old_layout" ]; then
+      [ -f "$config/site/hosts/$host.nix" ] \
+        || die "there is no $config/site/hosts/$host.nix (use --host, or set SIXOS_CONFIG)"
+      [ -z "$update$source" ] \
+        || die "$config is a whole copy of sixos-laptop (an older install): update it with git, or first run \`sixos-rebuild migrate\`"
+      echo "note: $config is a whole copy of sixos-laptop; \`sixos-rebuild migrate\` leaves only this machine's settings there"
+    else
+      [ -f "$config/hosts/$host.nix" ] \
+        || die "there is no $config/hosts/$host.nix (use --host, or set SIXOS_CONFIG)"
+    fi
+
+    nix_args=()
+    newpin=
+    if [ -n "$source" ]; then
+      [ -f "$source/nix/laptop.nix" ] || die "--source: $source is not a checkout of sixos-laptop"
+      nix_args+=(--arg sixos-laptop "$(realpath "$source")")
+    fi
+    if [ -n "$update" ]; then
+      pin=$config/sixos-laptop.json
+      [ -f "$pin" ] || die "there is no $pin"
+      url=$(${desktop-pkgs.jq}/bin/jq -r .url "$pin")
+      branch=$(${desktop-pkgs.jq}/bin/jq -r '.branch // "main"' "$pin")
+      old_rev=$(${desktop-pkgs.jq}/bin/jq -r .rev "$pin")
+      old_sha256=$(${desktop-pkgs.jq}/bin/jq -r .sha256 "$pin")
+      fetch_newest "$url" "$branch"
+      if [ "$rev" = "$old_rev" ]; then
+        echo "the pin is already the newest commit of $branch"
+      else
+        echo "sixos-laptop: $old_rev -> $rev"
+        echo "  (to go back, put this into $pin again: \"rev\": \"$old_rev\", \"sha256\": \"$old_sha256\")"
+        tmp=$(mktemp -d)
+        newpin=$tmp/sixos-laptop.json
+        write_pin "$newpin" "$url" "$branch" "$rev" "$sha256"
+        nix_args+=(--arg sixos-laptop "$src")
+      fi
+    fi
+
+    echo "building hosts.$host.configuration from $config''${source:+, with $source}"
     # no ./result link: /etc/sixos belongs to root.  The boot and system
     # profiles keep the result from being garbage collected.
-    system=$(nix-build "$config" -A "hosts.$host.configuration" --no-out-link)
+    system=$(nix-build "$config" -A "hosts.$host.configuration" --no-out-link "''${nix_args[@]}")
     echo "$system"
+    if [ -n "$newpin" ] && { [ "$action" = build ] || [ "$action" = dry-activate ]; }; then
+      echo "(the new pin is not saved: only switch, boot and test save it)"
+      newpin=
+    fi
     if [ -n "$step" ]; then
+      if [ -n "$newpin" ]; then
+        # the pin is saved first: if switching restarts ly, the session ends,
+        # and this with it
+        exec doas ${pkgs.runtimeShell} -c '
+          ${coreutils}/bin/install -m 644 "$1" "$2" && ${coreutils}/bin/rm -rf "$3" && exec "$4"
+        ' sh "$newpin" "$config/sixos-laptop.json" "$tmp" "$system/bin/$step"
+      fi
       exec doas "$system/bin/$step"
     fi
   '';
@@ -242,7 +391,8 @@ infuse host-prev ([{
       build-users-group = _nixbld
       ssl-cert-file = ${ca-file}
     '';
-    # git may read /etc/sixos (root's) as any user: `git log`, `git diff`
+    # git may read /etc/sixos (root's) as any user, if you make it a git
+    # repository: `git log`, `git diff`
     "etc/gitconfig" = pkgs.writeText "gitconfig" ''
       [safe]
       	directory = /etc/sixos
@@ -341,6 +491,23 @@ infuse host-prev ([{
     package = networkmanager;
     settings = networkmanager-settings;
     after = [ host-final.targets.dbus host-final.targets.wpa-supplicant ];
+  };
+
+  # Keep the clock right, from pool.ntp.org.  With a wrong clock every https
+  # certificate looks expired or not yet valid, so browsers, git, curl and
+  # nix all fail.  chronyd keeps retrying until the network is up, steps the
+  # clock whenever it is off by more than a second (e.g. after a suspend),
+  # and keeps the hardware clock in sync.  `chronyc tracking` shows it.
+  # (/run/chrony is the run directory nixpkgs' chrony is built with; it must
+  # belong to _chrony, which the service's mkdir does.)
+  targets.chrony.__assign = host-final.services.chrony {
+    package = desktop-pkgs.chrony;
+    log-dir = "/run/chrony";
+    conf-text = ''
+      pool pool.ntp.org iburst
+      makestep 1 -1
+      rtcsync
+    '';
   };
 
   # compressed swap in RAM

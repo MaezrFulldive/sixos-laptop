@@ -2,28 +2,47 @@
 
 ## Where things are
 
-The installer copied this repository to `/etc/sixos` (like NixOS's
-`/etc/nixos`). Everything about the system is in it. It belongs to root:
-everyone can read it, changing it takes `doas` (`doas vim ...`,
-`doas git -C /etc/sixos ...`); `git log` and `git diff` work as you.
+`/etc/sixos` is this machine's configuration, like NixOS's `/etc/nixos`.
+It holds only what is yours:
 
 | file | what's in it |
 | --- | --- |
-| `site/hosts/laptop.nix` | **this machine's settings**: user name, desktop or not, qutebrowser, extra programs, session programs, extra services. The installer wrote it; the file name is the host name. |
-| `nix/laptop.nix` | the setup every machine here shares: network, rescue tools, doas, PAM, kernel, the base services. Each setting in the host file is an argument at its top. |
+| `hosts/laptop.nix` | **this machine's settings**: user name, desktop or not, qutebrowser, extra programs, session programs, extra services. The installer wrote it; the file name is the host name. |
+| `sixos-laptop.json` | which commit of [sixos-laptop](https://github.com/MaezrFulldive/sixos-laptop) builds them. That commit fixes everything else, the versions of sixos and nixpkgs included. `sixos-rebuild --update` moves it to the newest one. |
+| `default.nix` | puts the two together, so `nix-build /etc/sixos -A hosts.laptop.configuration` builds the system |
+
+It belongs to root: everyone can read it, changing it takes `doas`
+(`doas vim ...`). It isn't a git repository; to keep a history of your
+changes, make it one (`doas git -C /etc/sixos init`). `git log` and
+`git diff` then work as you.
+
+If you want them, it can also have `overlay.nix` and `roles/`
+([multiple-machines.md](multiple-machines.md)), and `by-name/` for services
+of your own ([services.md](services.md)).
+
+Everything else is sixos-laptop itself, at the pinned commit. Your
+settings are the arguments to its files:
+
+| file in sixos-laptop | what's in it |
+| --- | --- |
+| `nix/laptop.nix` | the setup every machine shares: network, rescue tools, doas, PAM, kernel, the base services. Each setting in the host file is an argument at its top. |
 | `nix/desktop.nix` | the desktop: mango's session, its programs and key bindings, qutebrowser |
-| `by-name/` | services of your own ([services.md](services.md)) |
-| `site/overlay.nix` | settings for *every* machine at once ([multiple-machines.md](multiple-machines.md)) |
-| `pins.json` | which sixos and nixpkgs are used; updated weekly upstream |
+| `by-name/` | its services: NetworkManager, the D-Bus system bus, ... |
+| `pins.json` | which sixos and nixpkgs are used; updated weekly |
 | `patches/sixos/` | the changes this setup makes to sixos |
 
+To change one of those, clone sixos-laptop (say to `~/sixos-laptop`), edit
+the clone, and build with it: `sixos-rebuild switch --source ~/sixos-laptop`.
+To keep your changes, push them to a fork and put the fork's `url` (and
+`branch`) into `sixos-laptop.json`. `--update` then follows the fork.
+
 There is no channel and no `nixos-rebuild`. The system is whatever
-`nix-build` builds from this directory (`sixos-rebuild` does that for you).
+`nix-build` builds from `/etc/sixos` (`sixos-rebuild` does that for you).
 
 ## Change something, then switch to it
 
 ```sh
-doas vim /etc/sixos/site/hosts/laptop.nix
+doas vim /etc/sixos/hosts/laptop.nix
 sixos-rebuild switch
 ```
 
@@ -39,6 +58,10 @@ for the last step:
 | `dry-activate` | show which services would start, stop or restart | `doas ./result/bin/dry-activate` |
 | `build` | only build it (prints its store path) | `nix-build /etc/sixos -A hosts.laptop.configuration` |
 
+Two options work with all of them. `--update` first moves the pin to the
+newest sixos-laptop ([Updating](#updating)). `--source DIR` builds with the
+sixos-laptop checkout in `DIR` instead of the pinned commit.
+
 If a change breaks booting, pick **"sixos (fallback)"** in GRUB: it is the
 system you booted before the last `switch`/`boot`.
 
@@ -47,10 +70,10 @@ mango session ends. Use `boot` and reboot instead if you have work open.
 
 ## Programs
 
-Add them to `extra-packages` in `site/hosts/laptop.nix`:
+Add them to `extra-packages` in `/etc/sixos/hosts/laptop.nix`:
 
 ```nix
-  extra-packages = pkgs: with pkgs; [ firefox helix mpv ];
+  extra-packages = pkgs: with pkgs; [ helix thunderbird mpv ];
 ```
 
 `pkgs` is a current NixOS release (`nixos-26.05`). Search names on
@@ -64,11 +87,16 @@ Terminal programs (helix, htop) open in foot when started from rofi.
 
 `nix-shell -p something` works too, for trying a program without installing
 it. It uses this same nixpkgs only if you pass it:
-`nix-shell -I nixpkgs=$(nix-instantiate --eval -E '(import /etc/sixos/nix/sources.nix).nixpkgs-desktop-path' | tr -d '"') -p mpv`.
+`nix-shell -I nixpkgs=$(nix-instantiate --eval -E '(import /etc/sixos { }).sources.nixpkgs-desktop-path' | tr -d '"') -p mpv`.
 
-**Unfree programs** (Steam, Discord, NVIDIA drivers ...) are refused until
-you allow them. In `nix/sources.nix`, change the `desktop-pkgs` line
-`config = { };` to `config = { allowUnfree = true; };`.
+**Unfree programs** (Steam, Discord ...) are refused until you allow them.
+Take them from a copy of the same nixpkgs that allows them:
+
+```nix
+  extra-packages = pkgs:
+    let unfree = import pkgs.path { localSystem = "x86_64-linux"; config.allowUnfree = true; };
+    in [ unfree.discord ];
+```
 
 There is no home-manager. Your dotfiles are ordinary files in your home
 directory.
@@ -90,10 +118,16 @@ programs mango's defaults are made for ([`nix/desktop.nix`](../nix/desktop.nix))
 | brightness | brightnessctl | brightness keys |
 | key and mouse events | wev | |
 
-With `qutebrowser = true`, also qutebrowser (the default browser), mpv and
-yt-dlp (videos), GStreamer and its plugins, hunspell dictionaries (in
-qutebrowser: `:set spellcheck.languages '["en-US"]'`), pdf.js (PDFs open
-in qutebrowser), xdg-utils and `certutil`.
+It also gives Firefox, the default browser (`firefox = false` leaves it
+out). Firefox plays DRM-protected streams (Netflix, Spotify, Disney+ ...):
+the first site that needs DRM shows a bar asking to enable it, and Firefox
+then downloads Google's Widevine module by itself.
+
+With `qutebrowser = true`, also qutebrowser (the default browser if
+Firefox is left out), mpv and yt-dlp (videos), GStreamer and its plugins,
+hunspell dictionaries (in qutebrowser: `:set spellcheck.languages
+'["en-US"]'`), pdf.js (PDFs open in qutebrowser), xdg-utils and `certutil`.
+qutebrowser can't play DRM-protected streams; YouTube and the like work.
 
 mango reads `~/.config/mango/config.conf`, or `/etc/mango/config.conf` if you
 don't have one. To customize it:
@@ -136,16 +170,30 @@ To add services, see [services.md](services.md).
 
 ## Users and passwords
 
-Users are defined in `nix/laptop.nix` (`users.${username}`), the password
-hashes live only in `/etc/shadow`. To change a password:
+Users are defined in the configuration (yours by `username` in the host
+file), the password hashes live only in `/etc/shadow`. To change a password:
 
 ```sh
 HASH=$(mkpasswd -m sha512)                            # asks for the new password
 doas sed -i "s|^me:[^:]*:|me:$HASH:|" /etc/shadow     # `root` instead of `me` for root
 ```
 
-New users are added the same way as yours in `nix/laptop.nix` (`/etc/passwd`
-is generated from the configuration), then given a line in `/etc/shadow`.
+New users go in the host file's `extra-config` (`/etc/passwd` is generated
+from the configuration), then get a line in `/etc/shadow`:
+
+```nix
+  extra-config = host: {
+    users.alice.__assign = {
+      uid = 1001;
+      hashed-password = "x";        # "x": the hash is in /etc/shadow
+      home-directory = "/home/alice";
+      shell = "${host.pkgs.bashInteractive}/bin/bash";
+      groups = [ "_video" "_input" "_audio" ];
+    };
+  };
+```
+
+and their home directory: `doas mkdir -m 700 /home/alice && doas chown 1001:1001 /home/alice`.
 
 ## Network and Wi-Fi
 
@@ -187,20 +235,54 @@ mango don't. If the last update broke something, pick
 `switch`. The rest of `/etc` is ordinary files you may edit.
 
 To have the configuration manage another file, add it to
-`extra-configuration-links` in `nix/laptop.nix`; it then appears in
-`/run/current-system/etc/`. Link it into `/etc` once yourself
-(`doas ln -s /run/current-system/etc/foo /etc/foo`); after that it follows
-every `switch`.
+`extra-configuration-links` from the host file's `extra-config`:
+
+```nix
+  extra-config = host: {
+    extra-configuration-links."etc/foo.conf".__assign =
+      host.pkgs.writeText "foo.conf" "...";
+  };
+```
+
+It then appears in `/run/current-system/etc/`. Link it into `/etc` once
+yourself (`doas ln -s /run/current-system/etc/foo.conf /etc/foo.conf`);
+after that it follows every `switch`.
 
 ## Updating
 
 ```sh
-doas git -C /etc/sixos pull               # the latest tested sixos and nixpkgs
+sixos-rebuild switch --update     # the latest tested sixos and nixpkgs
+```
+
+`--update` asks sixos-laptop's repository for the newest commit of the
+branch in `sixos-laptop.json` (`main`), builds with it, and saves it in
+`sixos-laptop.json` before switching. `main` gets new pins only when the
+VM test passed with them. It prints the old and the new commit. To go back,
+put the old `rev` (and its `sha256`) back into `sixos-laptop.json`, or pick
+"sixos (fallback)" in GRUB. `build --update` and `dry-activate --update`
+only try the new commit and don't save it.
+
+Your settings stay as they are. If a new sixos-laptop renames or drops a
+setting, the build stops with an error naming it, and nothing is switched.
+
+### Installed before `/etc/sixos` held only the settings?
+
+Earlier installs copied all of sixos-laptop to `/etc/sixos`, with the
+settings in `site/hosts/`. `sixos-rebuild` still builds that, but
+`--update` doesn't work there. To change over:
+
+```sh
+doas git -C /etc/sixos pull     # a sixos-rebuild that knows `migrate`
+sixos-rebuild switch
+sixos-rebuild migrate           # keeps site/hosts/<host>.nix, pins the newest sixos-laptop
 sixos-rebuild switch
 ```
 
-Keep your own changes committed (`doas git -C /etc/sixos commit -am "..."`),
-so `git pull` can merge the weekly updates into them.
+`migrate` checks that your host file builds with the newest sixos-laptop
+before it changes anything. It keeps the old copy as `/etc/sixos.old`.
+Changes you made to the old copy outside `site/` (to `nix/laptop.nix`, say)
+are not carried over: move them into the host file's `extra-config`, or
+into a fork.
 
 To free disk space: `doas nix-collect-garbage`. It never removes the
 current or the fallback system.
