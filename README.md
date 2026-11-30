@@ -34,7 +34,7 @@ these instructions, so you never paste a hash by hand. Currently pinned:
 | what | from | pinned revision |
 | ---- | ---- | --------------- |
 | sixos | [codeberg.org/amjoseph/sixos](https://codeberg.org/amjoseph/sixos) `master` | [`26c564b4b4c1`](https://codeberg.org/amjoseph/sixos/commit/26c564b4b4c1957259b065636e71f4ef87da0295) |
-| kernel, firmware, ly, mango, desktop | nixpkgs `nixos-26.05` | [`0dc498bfe49b`](https://github.com/NixOS/nixpkgs/commit/0dc498bfe49baeb18b0f9891e800b53bb2603193) |
+| kernel, firmware, ly, mango, desktop | nixpkgs `nixos-26.05` | [`9aa1957a9779`](https://github.com/NixOS/nixpkgs/commit/9aa1957a97793db1ac0df0b9f6a9d1da286a24f9) |
 | base system (s6, busybox, doas, nix) | nixpkgs, as pinned by sixos | [`38edd08881ce`](https://github.com/NixOS/nixpkgs/commit/38edd08881ce4dc24056eec173b43587a93c990f) |
 <!-- pins:end -->
 
