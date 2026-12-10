@@ -296,6 +296,9 @@ check("grep -q 'BEGIN CERTIFICATE' /etc/ssl/certs/ca-certificates.crt && grep -q
       "/etc/ssl has the https certificates")
 check("pidof chronyd && sleep 3 && pidof chronyd && test \"$(stat -c %U /run/chrony)\" = _chrony",
       "chronyd keeps the clock right (and keeps running)", soft=True)
+# Nix 2.3, sixos's default for the daemon, can't build today's nixpkgs
+check("test \"$(readlink -f /proc/$(pidof nix-daemon | cut -d' ' -f1)/exe | cut -d/ -f4)\" = \"$(readlink -f $(command -v nix) | cut -d/ -f4)\"",
+      "the nix-daemon is the system's own Nix (not sixos's default 2.3)")
 check("tr '\\0' ' ' < /proc/$(pidof nix-daemon | cut -d' ' -f1)/cmdline | grep -q 'ssl-cert-file /run/current-system/etc/ssl/certs/ca-certificates.crt'",
       "the nix-daemon knows where the certificates are")
 # a system installed before /etc/ssl existed gets it from the etc-ssl target
