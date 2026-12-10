@@ -319,6 +319,8 @@ check("pidof polkitd && pidof fprintd && sleep 3 && pidof polkitd && pidof fprin
 check("grep -q 'pam_fprintd.so' /etc/pam.d/ly && grep -q 'pam_unix.so nodelay' /etc/pam.d/ly",
       "ly's PAM asks for the password, then the fingerprint", soft=True)
 check("test -e /etc/fonts/conf.d/60-sixos-monospace.conf", "Iosevka is the monospace font (fontconfig)", soft=True)
+check("test \"$(readlink /root/.config/helix)\" = /run/current-system/etc/dotfiles/helix && test -f /root/.config/helix/config.toml",
+      "root has the Helix dotfiles", soft=True)
 
 for c in DIAGNOSTICS:     # recorded in the log, useful when a later step fails
     run(c, 30)
@@ -334,6 +336,10 @@ check("! touch /etc/sixos/hosts/testvm.nix 2>/dev/null && ! touch /etc/sixos/new
       "the user can't change /etc/sixos without doas")
 check("git -C /etc/sixos log -1 --format=%s | grep -qx stand-in && git -C /etc/sixos status --porcelain >/dev/null",
       "the user can use git in /etc/sixos (git log, git status)")
+for p in ["helix", "foot", "mango", "mako"]:
+    check(f"test \"$(readlink ~/.config/{p})\" = /run/current-system/etc/dotfiles/{p} && test \"$(stat -c %U ~/.config)\" = $(id -un)",
+          f"~/.config/{p} is the dotfiles' {p}", soft=True)
+check("test \"$LANG\" = en_US.UTF-8 && test -s \"$LOCALE_ARCHIVE_2_27\"", "the login shell has a UTF-8 locale (LANG)", soft=True)
 check("nmcli -t general permissions | grep -q '^org.freedesktop.NetworkManager.network-control:yes$'",
       "the user may change the network (nmtui) without doas", soft=True)
 # no reader in the VM: fprintd answers that there is none
@@ -420,12 +426,19 @@ else:
         return ("p=$(pidof wl-paste | cut -d' ' -f1); "
                 f"doas -u {args.user} env -i $(tr '\\0' '\\n' < /proc/$p/environ | grep -E "
                 "'^(DBUS_SESSION_BUS_ADDRESS|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|XDG_DATA_DIRS|XDG_CONFIG_DIRS"
-                "|XDG_CURRENT_DESKTOP|NIX_XDG_DESKTOP_PORTAL_DIR|PATH|HOME)=') "
+                "|XDG_CURRENT_DESKTOP|NIX_XDG_DESKTOP_PORTAL_DIR|PATH|HOME|LANG|LOCALE_ARCHIVE_2_27)=') "
                 f"sh -c {shlex.quote(cmd)}")
 
     check(as_user("echo sixos-clip | wl-copy && sleep 1 && cliphist list | grep -q sixos-clip"),
           "the clipboard history records what is copied", soft=True)
     check(as_user("grim /tmp/shot.png && test -s /tmp/shot.png"), "grim takes a screenshot", soft=True)
+    check("tr '\\0' '\\n' < /proc/$(pidof mango | cut -d' ' -f1)/environ | grep -qx 'LANG=en_US.UTF-8'",
+          "the session has a UTF-8 locale", soft=True)
+    code, out = run(as_user("cd /tmp && timeout 30 foot --working-directory=/tmp -e true 2>&1; echo foot-exit=$?"), 60)
+    if "foot-exit=0" in out and "UTF-8 locale" not in out:
+        print("\n### ok: foot starts without the locale warning", flush=True)
+    else:
+        soft_fail(f"foot: {out[-400:]}")
     check(as_user("notify-send sixos-test && sleep 2 && pidof mako"),
           "a notification starts mako (over D-Bus)", 60, soft=True)
     portal_get = ("dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop "

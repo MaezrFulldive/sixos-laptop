@@ -14,6 +14,10 @@
 
     # a session program of our own (sound is always started)
     session-commands = [ "sleep 100000" ];
+
+    # the dotfiles mixin's ly look has vi mode, which starts in normal
+    # mode; the test types the password straight away
+    ly-settings = { vi_mode = false; };
   };
 
   mixins = with mixins; [
@@ -25,6 +29,7 @@
     firefox
     qutebrowser
     syncthing
+    dotfiles         # sixos-config's dotfiles/ (helix, foot, mango, mako), linked into ~/.config
     fingerprint      # the stock driver; the X280's is built with sixos-config's hosts
 
     # a service of our own (sixos-config: modules/ea/earlyoom)
