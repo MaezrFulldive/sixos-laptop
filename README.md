@@ -3,9 +3,16 @@
 [![Test](https://github.com/MaezrFulldive/sixos-laptop/actions/workflows/test.yml/badge.svg)](https://github.com/MaezrFulldive/sixos-laptop/actions/workflows/test.yml)
 [![Update pins](https://github.com/MaezrFulldive/sixos-laptop/actions/workflows/update.yml/badge.svg)](https://github.com/MaezrFulldive/sixos-laptop/actions/workflows/update.yml)
 
-Step-by-step instructions, and everything they need, for installing
+Step-by-step instructions, and the installer they need, for installing
 [sixos](https://codeberg.org/amjoseph/sixos) (a Nix-based OS that uses s6
 instead of systemd) as the **only** operating system on a laptop.
+
+The system itself, what gets installed, is described by a second
+repository, **[sixos-config](https://github.com/MaezrFulldive/sixos-config)**:
+the hosts, the mixins they are made of (base, network, desktop ...), the
+services, and the pinned sixos and nixpkgs. The installer clones it onto the
+new disk as `/etc/sixos`, sixos's `/etc/nixos`, and builds the system from
+it. This repository has the installer, this guide and the VM test.
 
 What you end up with:
 
@@ -27,43 +34,35 @@ What you end up with:
 
 ## How this repository stays up to date
 
-Every URL, revision and hash lives in [`pins.json`](pins.json), never in
-these instructions, so you never paste a hash by hand. Currently pinned:
-
-<!-- pins:begin -->
-| what | from | pinned revision |
-| ---- | ---- | --------------- |
-| sixos | [codeberg.org/amjoseph/sixos](https://codeberg.org/amjoseph/sixos) `master` | [`26c564b4b4c1`](https://codeberg.org/amjoseph/sixos/commit/26c564b4b4c1957259b065636e71f4ef87da0295) |
-| kernel, firmware, ly, mango, desktop | nixpkgs `nixos-26.05` | [`0dc498bfe49b`](https://github.com/NixOS/nixpkgs/commit/0dc498bfe49baeb18b0f9891e800b53bb2603193) |
-| base system (s6, busybox, doas, nix) | nixpkgs, as pinned by sixos | [`38edd08881ce`](https://github.com/NixOS/nixpkgs/commit/38edd08881ce4dc24056eec173b43587a93c990f) |
-<!-- pins:end -->
-
-- **Every Monday** the [update workflow](.github/workflows/update.yml) moves
-  the pins to the newest sixos commit and the newest commit of the NixOS
-  release, then runs the full test. It pushes the update (and this table) to
-  `main` **only if the test passes**; otherwise it opens an issue and `main`
-  keeps the last working versions. When a new NixOS release comes out, it
-  opens a pull request for you to review instead of switching on its own.
+- **sixos-config** pins sixos and nixpkgs and moves them weekly, only when
+  this repository's VM test passes with them
+  ([its README](https://github.com/MaezrFulldive/sixos-config#how-it-stays-up-to-date)).
+  Every change to it runs the same test.
+- **This repository** pins the sixos-config commit it tests with in
+  [`config.json`](config.json). Every Tuesday the
+  [update workflow](.github/workflows/update.yml) moves it to sixos-config's
+  newest `main` and pushes that only if the test passes; otherwise it opens
+  an issue. The installer itself always installs sixos-config's newest
+  `main` (or the clone you give it).
 - **Every push and pull request** runs the [test workflow](.github/workflows/test.yml).
-  The same test runs locally with `nix-build tests -A all`.
-  It builds the laptop configuration, then runs the install command
-  ([`scripts/install-on-live-usb`](scripts/install-on-live-usb)) inside a VM
-  twice: onto an empty disk, then again reusing that disk. It boots the
+  The same test runs locally with `nix-build tests -A all` (add
+  `--arg config ../sixos-config` to test a clone of sixos-config).
+  It builds every host in sixos-config, then runs the install command
+  ([`scripts/install-on-live-usb`](scripts/install-on-live-usb)) inside a
+  VM twice: onto an empty disk, then again reusing that disk. It boots the
   result with UEFI, an NVMe drive and a network card, the way a laptop does,
   and checks the following ([details](tests/default.nix)):
   - the system boots to a login prompt
   - passwords work for root and the user, and survive the reinstall
   - `doas` asks for a password and rejects a wrong one
   - NetworkManager gets an address by DHCP and has the Wi-Fi networks
+  - `/etc/sixos` is a git clone of sixos-config, owned by root
   - logging in through ly starts mango (a screenshot is saved), with sound,
     portals, the keyring and the clipboard history working
+  - switching to a changed configuration works
   - `poweroff` powers off instead of rebooting
 
   It also checks every link in this README.
-- The changes this setup needs in sixos are kept as small patches in
-  [`patches/sixos/`](patches/sixos) and applied to the pinned upstream sixos at
-  build time. If upstream changes so much that one stops applying, the test
-  fails and nothing is updated.
 
 ---
 
@@ -87,7 +86,7 @@ install NixOS. sixos becomes the only system on the disk.
   Nix store (nothing is downloaded or compiled twice), `/home`, the
   passwords and the Wi-Fi networks, and replaces the rest.
 - **Not included yet:** disk encryption, a screen locker, Bluetooth, and
-  sshd (`sshd = true` in the host file adds it).
+  sshd (the `sshd` mixin adds it).
 
 ---
 
@@ -106,14 +105,21 @@ install NixOS. sixos becomes the only system on the disk.
 
 ---
 
-## 2. Get this repository
+## 2. Get the two repositories
 
 Open a terminal on the live USB:
 
 ```sh
-nix-shell -p git --run 'git clone https://github.com/MaezrFulldive/sixos-laptop.git'
+nix-shell -p git
+git clone https://github.com/MaezrFulldive/sixos-laptop.git
+git clone https://github.com/MaezrFulldive/sixos-config.git
 cd sixos-laptop
 ```
+
+`sixos-config` is the configuration that gets installed. If this laptop is
+already in it (`hosts/<name>.nix`), the installer offers to use that file.
+To change something before installing, edit the clone now. (Skip its
+`git clone`, and the installer clones it next to `sixos-laptop` itself.)
 
 ---
 
@@ -129,14 +135,15 @@ It asks, with the answer in `[brackets]` taken when you press Enter:
 | --- | --- |
 | which disk | the live USB itself isn't offered |
 | reuse the sixos already on it? | only asked if there is one |
-| host name | `laptop`; also the name of your settings file, `site/hosts/laptop.nix` |
+| host name | `laptop`; also the name of your host file in sixos-config, `hosts/laptop.nix` |
+| use the existing host file? | only asked if sixos-config already has `hosts/<host>.nix`; "no" rewrites it from the next answers |
 | your user name | |
 | install the desktop? | ly + mango and its programs; "no" gives a text console |
 | install qutebrowser? | with mpv, yt-dlp, GStreamer, spell checking |
 | Wi-Fi networks | the ones the live USB is connected to are offered; add more by name |
 
-It writes your answers to `site/hosts/<host>.nix` (it detects the disk's
-drivers itself), shows a summary, and asks you to type `erase` before
+It writes your answers to `hosts/<host>.nix` in the sixos-config clone (it
+detects the disk's drivers itself), shows a summary, and asks you to type `erase` before
 touching the disk. Then it asks for **your password** (ly and doas) and the
 **root password** (the rescue console on tty2; Enter = the same as yours),
 and runs on its own:
@@ -145,8 +152,8 @@ and runs on its own:
    `sixos`), or, reusing it, cleans out everything but the Nix store,
    `/home` and `/root`
 2. writes `/etc/shadow`, the Wi-Fi networks and ssh host keys, and
-   `/etc/sixos` on the new disk: your host file, and which commit of this
-   repository builds it (owned by root)
+   `/etc/sixos` on the new disk: a copy of the sixos-config clone, `.git`
+   and all, owned by root
 3. builds the system **directly into the disk's `/nix/store`**, so the
    downloads land on the disk, not in the live USB's memory
 4. copies the kernel and initrd to the ESP and installs GRUB (also at the
@@ -190,15 +197,19 @@ When it says it's done, type `reboot` and remove the USB stick.
 5. **tty2** (Ctrl+Alt+F2) has the boot log and a `login:` prompt for root.
    Without the desktop, that prompt is on tty1.
 
-**Your configuration** is **`/etc/sixos`**, sixos's `/etc/nixos`. It holds
-this machine's settings, `hosts/<host>.nix`, and `sixos-laptop.json`,
-which names the commit of this repository that builds them. It belongs to
-root, so changing it takes `doas`:
+**Your configuration** is **`/etc/sixos`**, sixos's `/etc/nixos`: a git
+clone of [sixos-config](https://github.com/MaezrFulldive/sixos-config), with
+this machine in `hosts/<host>.nix`. It belongs to root, so changing it takes
+`doas`:
 
 ```sh
 doas vim /etc/sixos/hosts/laptop.nix     # change something
 sixos-rebuild switch          # build it, switch to it, and boot it from now on
 ```
+
+If the installer wrote a new host file, it isn't committed yet: commit it in
+`/etc/sixos` and push it, so the next install and your other machines have
+it ([how](https://github.com/MaezrFulldive/sixos-config/blob/main/docs/configuring.md#keeping-your-changes)).
 
 Programs you add appear in `PATH` (and in rofi) as soon as `switch` is done.
 
@@ -211,9 +222,10 @@ ls /var/log/                  # one log directory per service
 doas /run/init/bin/poweroff   # shut down   (reboot: /run/init/bin/reboot)
 ```
 
-**Next: [docs/](docs/README.md)** explains how to configure and use the
-system: adding programs, services, several machines, and how sixos differs
-from NixOS (infusions instead of modules, s6 instead of systemd).
+**Next: [sixos-config's docs](https://github.com/MaezrFulldive/sixos-config/blob/main/docs/README.md)**
+explain how to configure and use the system: adding programs, mixins,
+services, several machines, and how sixos differs from NixOS (infusions
+instead of modules, s6 instead of systemd).
 
 ---
 
@@ -223,9 +235,9 @@ from NixOS (infusions instead of modules, s6 instead of systemd).
 sixos-rebuild switch --update
 ```
 
-`--update` moves `/etc/sixos/sixos-laptop.json` to the newest commit of this
-repository's `main`, which has the latest tested pins (they only get there
-when the test passes), and builds with it. Your host file stays as it is.
+`--update` pulls the newest commits of sixos-config into `/etc/sixos`
+(`git pull`): the latest tested pins (they only get to `main` when the test
+passes) and whatever you pushed from elsewhere, then builds.
 `switch` switches the running system to the new one, restarting only the
 services that changed. It also makes the new system the default for the
 next boot: it copies the kernel and initrd to the ESP and keeps the previous
@@ -238,12 +250,12 @@ system as **"sixos (fallback)"** in GRUB.
 `sixos-rebuild --help` shows the others: `boot`, `test`, `build`,
 `dry-activate`.
 
-**From another computer, pushing to the laptop** (needs `sshd = true` in the
-host file, and the other computer's key in the laptop's
+**From another computer, pushing to the laptop** (needs the `sshd` mixin in
+the host file, and the other computer's key in the laptop's
 `/root/.ssh/authorized_keys`; the installer's `--ssh-key` puts it there):
 
 ```sh
-cd sixos-laptop               # a clone of this repository on that computer
+cd sixos-config               # a clone of sixos-config on that computer
 nix-build -A hosts.laptop.configuration
 nix copy --no-check-sigs --to ssh://root@LAPTOP_IP ./result
 ssh root@LAPTOP_IP "$(readlink -f result)/bin/deploy"
@@ -257,13 +269,13 @@ ssh root@LAPTOP_IP "$(readlink -f result)/bin/deploy"
 Run it again and reuse the disk: it continues with what it already
 downloaded. "no internet connection": connect first (step 1). "has an
 error" after writing the host file: the message above it names the line;
-fix `site/hosts/<host>.nix` (in the clone) and run it again. If the live USB itself runs
+fix `hosts/<host>.nix` in the sixos-config clone and run it again. If the live USB itself runs
 out of memory, it's before the disk was touched: use the minimal ISO, which
 leaves more memory free.
 
 **`nix-build` error: "host contains unknown top-level attrNames: ..."**
-A typo in `/etc/sixos/hosts/laptop.nix` (`extra-config`). The allowed keys are in
-sixos's `types/default.nix` under `host-fields`.
+A typo in a mixin, often an inline one in `/etc/sixos/hosts/laptop.nix`.
+The allowed keys are in sixos's `types/default.nix` under `host-fields`.
 
 **The firmware doesn't show a "sixos" boot entry**
 Choose "UEFI: <your disk>" in the firmware's boot menu. The installer also
@@ -346,35 +358,15 @@ that matters, set a GRUB password (`grub-mkpasswd-pbkdf2`, then
 
 | path | what it is |
 | --- | --- |
-| [`site/hosts/laptop.nix`](site/hosts/laptop.nix) | a machine's settings. The installer writes yours here, then puts it in the new system's `/etc/sixos/hosts/` |
-| [`nix/etc-sixos.nix`](nix/etc-sixos.nix) | the installed system's `/etc/sixos/default.nix`: builds `hosts/` with the commit pinned in `sixos-laptop.json` |
-| [`nix/laptop.nix`](nix/laptop.nix) | the system configuration: network, rescue tools, doas, PAM, kernel, services, `sixos-rebuild` |
-| [`nix/desktop.nix`](nix/desktop.nix) | the desktop: mango's session, its programs and key bindings, qutebrowser |
-| [`docs/`](docs/README.md) | how to configure and use the installed system |
-| [`by-name/`](by-name) | services of this repository: NetworkManager, the D-Bus system bus, ... ([docs/services.md](docs/services.md)) |
-| [`pins.json`](pins.json) | every upstream source, updated weekly |
-| [`patches/sixos/`](patches/sixos) | changes to upstream sixos (below) |
 | [`scripts/install-on-live-usb`](scripts/install-on-live-usb) | the install command from step 3 |
 | [`installer/sixos-install.sh`](installer/sixos-install.sh) | the part of it that partitions, writes `/etc` and installs GRUB |
-| [`tests/`](tests) | the VM test; run it yourself with `nix-build tests -A all` |
-| [`scripts/update-pins.py`](scripts/update-pins.py) | what the weekly update runs |
+| [`config.json`](config.json) | the sixos-config commit the tests use, updated weekly |
+| [`tests/`](tests) | the VM test, and its test machine [`tests/hosts/testvm.nix`](tests/hosts/testvm.nix) (sixos-config's mixins, for QEMU); run it with `nix-build tests -A all` |
+| [`default.nix`](default.nix) | `nix-build -A installer` |
 
-The patches to sixos:
-
-1. `0001`: a `boot.console-autologin` option. Upstream gives a root shell
-   with no password on the console; with `false` it asks for a user name and
-   password.
-2. `0002`: the x86 tag only changes the kernel config of sixos's own kernel,
-   so a stock NixOS kernel comes prebuilt from the binary cache instead of
-   being recompiled.
-3. `0003`: `poweroff` no longer reboots (the shutdown script ended with a
-   forced `reboot`).
-4. `0004`: the `ly-dm` service (the ly display manager). It waits for the
-   GPU driver before drawing, so the driver taking over the screen doesn't
-   leave ly half-drawn.
-5. `0005`: downloads `mdev-like-a-boss` from a mirror. Its original GitHub
-   repository was deleted, which breaks every sixos build; the hash pins the
-   exact same contents.
+Everything that makes up the installed system (the mixins, the services,
+the pins, the patches to sixos) is in
+[sixos-config](https://github.com/MaezrFulldive/sixos-config).
 
 ## Further reading
 

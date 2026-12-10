@@ -186,6 +186,7 @@ DIAGNOSTICS = [
     "dmesg | tail -n 20",
     "tail -n 30 /var/log/networkmanager/current 2>/dev/null || true",
     "tail -n 10 /var/log/dbus/current 2>/dev/null || true",
+    "tail -n 20 /var/log/chrony/current 2>/dev/null; ls -ld /run/chrony; grep _chrony /etc/passwd /etc/group; true",
 ]
 
 
@@ -260,10 +261,8 @@ check(f"grep -q '^{args.user}:x:' /etc/passwd", "/etc/passwd points at /etc/shad
 check("test ! -e /run/current-system/etc/shadow", "no password hashes in the Nix store")
 check(f"test \"$(stat -c %u /run/user/{args.uid})\" = {args.uid}", "/run/user/<uid> exists")
 check("grep -qx 'permit :wheel' /etc/doas.conf", "doas.conf requires a password")
-check("test \"$(stat -c %U /etc/sixos/hosts/testvm.nix)\" = root && test -f /etc/sixos/default.nix && test -f /etc/sixos/sixos-laptop.json",
-      "the configuration is in /etc/sixos, owned by root")
-check("test ! -e /etc/sixos/nix && test ! -e /etc/sixos/site",
-      "/etc/sixos has only the configuration, not all of sixos-laptop")
+check("test \"$(stat -c %U /etc/sixos/hosts/testvm.nix)\" = root && test -f /etc/sixos/default.nix && test -d /etc/sixos/mixins && test -d /etc/sixos/.git",
+      "the configuration is in /etc/sixos, a git clone of sixos-config owned by root")
 check("grep -q ssh-ed25519 /root/.ssh/authorized_keys", "the --ssh-key was installed")
 check("ls /run/booted-system/firmware/lib/firmware/iwlwifi-*.zst | head -n 1 | grep -q zst",
       "the firmware is zstd-compressed")
@@ -322,6 +321,8 @@ login(args.user, args.user_password)
 check("test \"$(id -un)\" = " + args.user, "user logged in with their password")
 check("! touch /etc/sixos/hosts/testvm.nix 2>/dev/null && ! touch /etc/sixos/new 2>/dev/null",
       "the user can't change /etc/sixos without doas")
+check("git -C /etc/sixos log -1 --format=%s | grep -qx stand-in && git -C /etc/sixos status --porcelain >/dev/null",
+      "the user can use git in /etc/sixos (git log, git status)")
 check("nmcli -t general permissions | grep -q '^org.freedesktop.NetworkManager.network-control:yes$'",
       "the user may change the network (nmtui) without doas", soft=True)
 check("test \"$SSL_CERT_FILE\" = /run/current-system/etc/ssl/certs/ca-certificates.crt && test \"$NIX_SSL_CERT_FILE\" = \"$SSL_CERT_FILE\"",
@@ -382,7 +383,7 @@ else:
     screenshot("mango")
     check(f"test \"$(stat -c %U /proc/$(pidof mango | cut -d' ' -f1))\" = {args.user}",
           "mango runs as the user, not root")
-    # mango-session: D-Bus session bus and session-commands (tests/site/hosts/testvm.nix)
+    # mango-session: D-Bus session bus and session-commands (tests/hosts/testvm.nix)
     check(f"test \"$(stat -c %U /proc/$(pidof dbus-daemon | cut -d' ' -f1))\" = {args.user}",
           "the session has a D-Bus session bus")
     for prog in ["pipewire", "wireplumber", "pipewire-pulse"]:

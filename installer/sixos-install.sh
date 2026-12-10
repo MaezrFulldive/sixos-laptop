@@ -15,12 +15,12 @@ Required:
   --disk DEV        the whole disk to ERASE, e.g. /dev/nvme0n1 or /dev/sda
   --system PATH     the built system: the store path `readlink -f result`
                     printed on the build machine
-  --user NAME       your user name (the `username` in site/hosts/laptop.nix)
+  --user NAME       your user name (the `username` in the host's hosts/NAME.nix)
 
 Options:
   --from STORE      copy the system from this Nix store, e.g.
                     ssh://you@192.168.1.10 (default: this machine's store)
-  --uid N           your user id (default 1000, as in nix/laptop.nix)
+  --uid N           your user id (default 1000, as in the configuration)
   --ssh-key KEY     a public key (the text, or a .pub file) allowed to log
                     in as root over ssh, so you can push updates later
   --wifi SSID       add a Wi-Fi network; asks for its passphrase (or takes it
@@ -34,8 +34,8 @@ Options:
                     and iwd's from older installs); everything else in / is
                     replaced
   --keep-passwords  with --keep: keep the passwords too, without asking
-  --copy DIR        copy DIR (the system's configuration: hosts/, default.nix
-                    and sixos-laptop.json) to /etc/sixos, owned by root
+  --copy DIR        copy DIR (the system's configuration: a git clone of
+                    sixos-config) to /etc/sixos, owned by root
   --esp-size SIZE   size of the EFI partition (default 1GiB)
   --yes             don't ask before erasing the disk
   --no-nvram        don't add a firmware boot entry; only install GRUB at the
@@ -348,6 +348,8 @@ if [ -n "$COPY_DIR" ]; then
   # changed with doas
   rm -rf "$MNT/etc/sixos"
   cp -a "$COPY_DIR" "$MNT/etc/sixos"
+  # nix-build's result links point into the live USB's store
+  find "$MNT/etc/sixos" -maxdepth 1 -type l -name 'result*' -delete
   chown -R 0:0 "$MNT/etc/sixos"
   chmod -R u+rwX,go+rX,go-w "$MNT/etc/sixos"
 fi

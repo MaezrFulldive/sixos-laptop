@@ -1,9 +1,13 @@
 # Automated tests.  Run them all with:
 #
-#   nix-build tests -A all
+#   nix-build tests -A all                                   # with the pinned sixos-config
+#   nix-build tests -A all --arg config ~/sixos-config       # with a checkout of it
+#
+# (sixos-config's own CI runs them the second way, on every change to it.)
 #
 # 1. `install`: runs scripts/install-on-live-usb (the command README.md tells
-#    you to run on the live USB) inside a throwaway VM, twice:
+#    you to run on the live USB) inside a throwaway VM, twice, with a git
+#    clone of sixos-config as its configuration:
 #      a. onto an empty virtual disk, answering every question with flags:
 #         it erases the disk, writes a host file, adds a Wi-Fi network
 #      b. again onto the same disk, reusing it (--keep), after adding a file
@@ -24,25 +28,38 @@
 #      - poweroff powers the machine off (rather than rebooting it)
 #    It saves the serial log and a screenshot in its output.
 # 3. `generated-host`: the host file the installer wrote in 1a evaluates.
-# 4. `etc-sixos`: the /etc/sixos the installer wrote in 1b (default.nix,
-#    sixos-laptop.json, hosts/testvm.nix) evaluates, with this checkout as
-#    its sixos-laptop.
+# 4. `etc-sixos`: the /etc/sixos the installer wrote in 1b (a clone of
+#    sixos-config, with hosts/testvm.nix) evaluates.
+# 5. `hosts`: every machine in sixos-config's hosts/ builds.
 #
-# The test machine is tests/site/hosts/testvm.nix: nix/laptop.nix with
-# settings for the virtual hardware.  (tests/site is a configuration
-# directory like /etc/sixos, with hosts/ only.)
-{ }:
+# The test machine is tests/hosts/testvm.nix: sixos-config's mixins with
+# settings for the virtual hardware.
+{ config ? (import ../. { }).config }:
 
 let
-  repo = import ../. { config-dir = ./site; };
+  repo = import ../. { inherit config; };
+  # the configuration's files, without .git and result links (a checkout
+  # given with --arg config may have them)
+  config-files =
+    if builtins.isPath config then
+      builtins.path {
+        name = "sixos-config";
+        path = config;
+        filter = path: type:
+          let base = baseNameOf path; in
+          base != ".git" && !(type == "symlink" && builtins.match "result.*" base != null);
+      }
+    else config;
+  # the configuration, with the test machines instead of its own hosts/
+  test-config = import config { hosts-dir = ./hosts; };
   inherit (repo.sources) desktop-pkgs;
   pkgs = desktop-pkgs;
   inherit (pkgs) lib;
 
-  host = repo.hosts.testvm;
+  host = test-config.hosts.testvm;
   system = host.configuration;
-  # the same machine with one more program (tests/site/hosts/testvm-updated.nix)
-  updated-system = repo.hosts.testvm-updated.configuration;
+  # the same machine with one more program (tests/hosts/testvm-updated.nix)
+  updated-system = test-config.hosts.testvm-updated.configuration;
   username = "tester";
 
   root-password = "sixosroot";
@@ -79,28 +96,23 @@ let
     nix-store --load-db < $closure/registration
     export NIX_CONFIG="substituters ="   # nothing to download from in the sandbox
 
-    # a stand-in for the repository, with a result link that must not be copied
+    # sixos-laptop as it is cloned on the live USB, and sixos-config next to
+    # it: a git clone with the test machine, as the installer finds it.  The
+    # result link must not end up in /etc/sixos.
     R=$TMPDIR/sixos-laptop
-    mkdir -p $R/scripts $R/site/hosts $R/nix
+    mkdir -p $R/scripts
     cp ${../scripts/install-on-live-usb} $R/scripts/install-on-live-usb
-    cp ${../nix/etc-sixos.nix} $R/nix/etc-sixos.nix
-    cp ${../pins.json} $R/pins.json
-    # a host file as the installer writes it (the system itself is the
-    # prebuilt tests/site/hosts/testvm.nix)
-    cat > $R/site/hosts/testvm.nix <<'EOF'
-    args@{ laptop-host, ... }:
-    laptop-host args {
-      username = "tester";
-      root-disk-modules = [ "nvme" ];
-      desktop = true;
-      qutebrowser = true;
-    }
-    EOF
-    ln -s /nix/store/does-not-exist $R/result
-    git -C $R init -q && git -C $R add -A . && \
-      git -C $R -c user.name=test -c user.email=test@example.invalid commit -q -m stand-in
+    C=$TMPDIR/sixos-config
+    cp -r ${config-files} $C
+    chmod -R u+w $C
+    rm -rf $C/.git
+    cp ${./hosts/testvm.nix} $C/hosts/testvm.nix
+    git -C $C init -q -b main && git -C $C add -A . && \
+      git -C $C -c user.name=test -c user.email=test@example.invalid commit -q -m stand-in
+    git -C $C remote add origin https://example.invalid/sixos-config
+    ln -s /nix/store/does-not-exist $C/result
     echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyKeyForTheAutomatedTestOnly test" > $TMPDIR/key.pub
-    common="--yes --disk /dev/vda --no-nvram --installer ${repo.installer} --system ${system}"
+    common="--yes --disk /dev/vda --no-nvram --config $C --installer ${repo.installer} --system ${system}"
 
     # a. a new install
     SIXOS_ROOT_PASSWORD_HASH=$(openssl passwd -6 -salt sixostest ${root-password}) \
@@ -109,7 +121,9 @@ let
       bash $R/scripts/install-on-live-usb $common --erase \
         --host gen --user ${username} --desktop --qutebrowser \
         --wifi TestNet --ssh-key $TMPDIR/key.pub
-    cp $R/site/hosts/gen.nix $out/gen.nix
+    cp $C/hosts/gen.nix $out/gen.nix
+    # (the reinstall below starts from the configuration as it was)
+    rm $C/hosts/gen.nix
 
     # what an older install would have left behind
     mount /dev/vda2 /mnt
@@ -129,15 +143,16 @@ let
     test ! -e /mnt/etc/iwd
     grep -q '^psk=old-passphrase$' /mnt/etc/NetworkManager/system-connections/OldNet.nmconnection
     grep -q '^psk=test-passphrase$' /mnt/etc/NetworkManager/system-connections/TestNet.nmconnection
-    # /etc/sixos: this machine's settings and the pin, nothing else
-    test "$(cd /mnt/etc/sixos && find . -type f | sort | tr '\n' ' ')" = "./default.nix ./hosts/testvm.nix ./sixos-laptop.json "
+    # /etc/sixos: a clone of sixos-config, owned by root, at the commit the
+    # installer had, fetching from the same place
+    test "$(git -C /mnt/etc/sixos rev-parse HEAD)" = "$(git -C $C rev-parse HEAD)"
+    test "$(git -C /mnt/etc/sixos remote get-url origin)" = https://example.invalid/sixos-config
+    test -z "$(git -C /mnt/etc/sixos status --porcelain)"
     test "$(stat -c %U /mnt/etc/sixos/hosts/testvm.nix)" = root
-    grep -q "\"rev\": \"$(git -C $R rev-parse HEAD)\"" /mnt/etc/sixos/sixos-laptop.json
-    # the pinned commit is in the new store, under the path fetchTarball expects
-    sha256=$(sed -n 's/.*"sha256": "\(.*\)".*/\1/p' /mnt/etc/sixos/sixos-laptop.json)
-    pinned=$(nix-store --print-fixed-path --recursive sha256 $sha256 sixos-laptop)
-    test -f /mnt$pinned/scripts/install-on-live-usb
+    test "$(stat -c %U /mnt/etc/sixos/.git/HEAD)" = root
+    test ! -e /mnt/etc/sixos/result && test ! -L /mnt/etc/sixos/result
     cp -r /mnt/etc/sixos $out/etc-sixos
+    rm -rf $out/etc-sixos/.git
     # for the boot test's `deploy` of an updated configuration
     nix --extra-experimental-features nix-command copy --no-check-sigs --to /mnt ${updated-system}
     umount /mnt
@@ -157,13 +172,16 @@ let
     (/. + builtins.unsafeDiscardStringContext "${generated-site}");
   generated-host = pkgs.writeText "sixos-test-generated-host-evaluates"
     (builtins.unsafeDiscardOutputDependency
-      (import ../. { config-dir = generated-site-path; }).hosts.gen.configuration.drvPath);
+      (import config { hosts-dir = generated-site-path + "/hosts"; }).hosts.gen.configuration.drvPath);
 
-  # The installed /etc/sixos, built with this checkout instead of the
-  # stand-in commit its pin names
+  # The installed /etc/sixos evaluates, and is the test machine
   etc-sixos = pkgs.writeText "sixos-test-etc-sixos-evaluates"
     (builtins.unsafeDiscardOutputDependency
-      (import "${install}/etc-sixos" { sixos-laptop = ../.; }).hosts.testvm.configuration.drvPath);
+      (import "${install}/etc-sixos" { }).hosts.testvm.configuration.drvPath);
+
+  # every machine in sixos-config's hosts/
+  hosts = pkgs.linkFarm "sixos-config-hosts"
+    (lib.mapAttrs (name: host: host.configuration) (import config { }).hosts);
 
   boot = pkgs.runCommand "sixos-test-boot" {
     nativeBuildInputs = [ pkgs.qemu_kvm pkgs.python3 ];
@@ -186,15 +204,9 @@ let
 
 in
 {
-  inherit install boot system updated-system generated-host etc-sixos;
-
-  # the real laptop configuration must evaluate and build too
-  laptop = (import ../. { }).hosts.laptop.configuration;
+  inherit install boot system updated-system generated-host etc-sixos hosts;
 
   all = pkgs.linkFarm "sixos-laptop-tests" {
-    boot = boot;
-    generated-host = generated-host;
-    etc-sixos = etc-sixos;
-    laptop = (import ../. { }).hosts.laptop.configuration;
+    inherit boot generated-host etc-sixos hosts;
   };
 }
