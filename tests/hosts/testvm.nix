@@ -1,6 +1,7 @@
-# The machine the automated test installs and boots in QEMU: the same mixins
-# as a real laptop (sixos-config's hosts/laptop.nix), with settings for the
-# virtual hardware.  It also uses what the docs describe (a service from
+# The machine the automated test installs and boots in QEMU: much like a
+# real laptop (sixos-config's profiles/laptop.nix), with settings for the
+# virtual hardware.  It leaves out the big programs (the apps mixin) and adds
+# fingerprint login (with no reader: the services and the PAM setup).  It also uses what the docs describe (a service from
 # sixos-config's modules/, an inline mixin, session-commands), so the test
 # checks those too.
 { mixins, ... }:
@@ -23,6 +24,8 @@
     desktop
     firefox
     qutebrowser
+    syncthing
+    fingerprint      # the stock driver; the X280's is built with sixos-config's hosts
 
     # a service of our own (sixos-config: modules/ea/earlyoom)
     ({ host, ... }: {

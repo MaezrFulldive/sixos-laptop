@@ -286,9 +286,10 @@ if [ -n "$USE_HOST_FILE" ]; then
     || die "--user $USERNAME does not match the username in hosts/$HOST.nix ($file_user)"
   USERNAME=$file_user
   USER_UID=$(sed -n 's/^[[:space:]]*uid[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' "$HOST_FILE" | head -n 1)
-  # (only for the summary: the mixins listed one per line, as the installer writes them)
-  if grep -q -E '^\s*desktop\b' "$HOST_FILE"; then DESKTOP=true; else DESKTOP=false; fi
-  if grep -q -E '^\s*qutebrowser\b' "$HOST_FILE"; then QUTEBROWSER=true; else QUTEBROWSER=false; fi
+  # (only for the summary: the mixins listed one per line, as the installer
+  # writes them, or sixos-config's laptop profile, which has both)
+  if grep -q -E '^\s*desktop\b|profiles\.laptop\b' "$HOST_FILE"; then DESKTOP=true; else DESKTOP=false; fi
+  if grep -q -E '^\s*qutebrowser\b|profiles\.laptop\b' "$HOST_FILE"; then QUTEBROWSER=true; else QUTEBROWSER=false; fi
   mapfile -t DISK_MODULES < <(sed -n 's/^[[:space:]]*root-disk-modules[[:space:]]*=[[:space:]]*\[\(.*\)\].*/\1/p' "$HOST_FILE" | tr -d '"' | tr ' ' '\n' | grep . || true)
 else
   [ -n "$USERNAME" ] || ask USERNAME "Your user name:" "$OLD_USER"
@@ -446,7 +447,7 @@ $uid_line
     # packages = pkgs: with pkgs; [ thunderbird ];
 
     # Programs that run while you're logged in (docs/services.md):
-    # session-commands = [ "mako" ];
+    # session-commands = [ "waybar" ];
 
     # Extra ly settings, see https://codeberg.org/fairyglade/ly (res/config.ini):
     # ly-settings = { animation = "matrix"; bigclock = "en"; };

@@ -203,7 +203,7 @@ this machine in `hosts/<host>.nix`. It belongs to root, so changing it takes
 `doas`:
 
 ```sh
-doas vim /etc/sixos/hosts/laptop.nix     # change something
+doas vim /etc/sixos/hosts/<host>.nix     # change something
 sixos-rebuild switch          # build it, switch to it, and boot it from now on
 ```
 
@@ -256,7 +256,7 @@ the host file, and the other computer's key in the laptop's
 
 ```sh
 cd sixos-config               # a clone of sixos-config on that computer
-nix-build -A hosts.laptop.configuration
+nix-build -A hosts.<host>.configuration
 nix copy --no-check-sigs --to ssh://root@LAPTOP_IP ./result
 ssh root@LAPTOP_IP "$(readlink -f result)/bin/deploy"
 ```
@@ -274,7 +274,7 @@ out of memory, it's before the disk was touched: use the minimal ISO, which
 leaves more memory free.
 
 **`nix-build` error: "host contains unknown top-level attrNames: ..."**
-A typo in a mixin, often an inline one in `/etc/sixos/hosts/laptop.nix`.
+A typo in a mixin, often an inline one in `/etc/sixos/hosts/<host>.nix`.
 The allowed keys are in sixos's `types/default.nix` under `host-fields`.
 
 **The firmware doesn't show a "sixos" boot entry**
