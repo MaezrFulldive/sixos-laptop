@@ -186,6 +186,9 @@ DIAGNOSTICS = [
     "dmesg | tail -n 20",
     "tail -n 30 /var/log/networkmanager/current 2>/dev/null || true",
     "tail -n 10 /var/log/dbus/current 2>/dev/null || true",
+    "tail -n 20 /var/log/chrony/current 2>/dev/null; ls -ld /run/chrony; grep _chrony /etc/passwd /etc/group; true",
+    "tail -n 15 /var/log/polkit/current /var/log/fprintd/current /var/log/syncthing/current 2>/dev/null; true",
+    "ls -l /etc/nsswitch.conf; ps -o pid,user,args | grep -E 'polkit|fprintd|syncthing' | grep -v grep; true",
 ]
 
 
@@ -260,10 +263,8 @@ check(f"grep -q '^{args.user}:x:' /etc/passwd", "/etc/passwd points at /etc/shad
 check("test ! -e /run/current-system/etc/shadow", "no password hashes in the Nix store")
 check(f"test \"$(stat -c %u /run/user/{args.uid})\" = {args.uid}", "/run/user/<uid> exists")
 check("grep -qx 'permit :wheel' /etc/doas.conf", "doas.conf requires a password")
-check("test \"$(stat -c %U /etc/sixos/hosts/testvm.nix)\" = root && test -f /etc/sixos/default.nix && test -f /etc/sixos/sixos-laptop.json",
-      "the configuration is in /etc/sixos, owned by root")
-check("test ! -e /etc/sixos/nix && test ! -e /etc/sixos/site",
-      "/etc/sixos has only the configuration, not all of sixos-laptop")
+check("test \"$(stat -c %U /etc/sixos/hosts/testvm.nix)\" = root && test -f /etc/sixos/default.nix && test -d /etc/sixos/mixins && test -d /etc/sixos/.git",
+      "the configuration is in /etc/sixos, a git clone of sixos-config owned by root")
 check("grep -q ssh-ed25519 /root/.ssh/authorized_keys", "the --ssh-key was installed")
 check("ls /run/booted-system/firmware/lib/firmware/iwlwifi-*.zst | head -n 1 | grep -q zst",
       "the firmware is zstd-compressed")
@@ -310,6 +311,12 @@ else:
     print("\n### ok: deploy (what sixos-rebuild switch runs) works", flush=True)
 check("test \"$(readlink -f /nix/var/nix/profiles/nextboot)\" = \"$(readlink -f /run/current-system)\" && ! grep -q update-bootloader-mountpoint /proc/mounts",
       "deploy set the boot profile and unmounted the EFI partition", soft=True)
+check("pidof polkitd && pidof fprintd && sleep 3 && pidof polkitd && pidof fprintd",
+      "polkit and fprintd run (and keep running)", soft=True)
+check("grep -q 'pam_fprintd.so' /etc/pam.d/ly && grep -q 'pam_unix.so nodelay' /etc/pam.d/ly",
+      "ly's PAM asks for the password, then the fingerprint", soft=True)
+check("test -e /etc/fonts/conf.d/60-sixos-monospace.conf", "Iosevka is the monospace font (fontconfig)", soft=True)
+
 for c in DIAGNOSTICS:     # recorded in the log, useful when a later step fails
     run(c, 30)
 logout()
@@ -322,11 +329,23 @@ login(args.user, args.user_password)
 check("test \"$(id -un)\" = " + args.user, "user logged in with their password")
 check("! touch /etc/sixos/hosts/testvm.nix 2>/dev/null && ! touch /etc/sixos/new 2>/dev/null",
       "the user can't change /etc/sixos without doas")
+check("git -C /etc/sixos log -1 --format=%s | grep -qx stand-in && git -C /etc/sixos status --porcelain >/dev/null",
+      "the user can use git in /etc/sixos (git log, git status)")
 check("nmcli -t general permissions | grep -q '^org.freedesktop.NetworkManager.network-control:yes$'",
       "the user may change the network (nmtui) without doas", soft=True)
+# no reader in the VM: fprintd answers that there is none
+check("fprintd-list $(id -un) 2>&1 | grep -q 'No devices available'",
+      "fprintd answers on the system bus", 60, soft=True)
+check("pkcheck --action-id net.reactivated.fprint.device.enroll --process $$",
+      "polkit lets the user enroll a fingerprint (fprintd-enroll) without doas", 60, soft=True)
+check("pkcheck --action-id net.reactivated.fprint.device.setusername --process $$; test $? = 1",
+      "but not for someone else", 60, soft=True)
+wait_until("wget -q -O- http://127.0.0.1:8384/rest/noauth/health | grep -q OK && "
+           f"test \"$(stat -c %U /proc/$(pidof syncthing | cut -d' ' -f1))\" = {args.user}",
+           "Syncthing runs as the user (http://127.0.0.1:8384)", 120, soft=True)
 check("test \"$SSL_CERT_FILE\" = /run/current-system/etc/ssl/certs/ca-certificates.crt && test \"$NIX_SSL_CERT_FILE\" = \"$SSL_CERT_FILE\"",
       "the login shell has SSL_CERT_FILE and NIX_SSL_CERT_FILE")
-# what `nix-build -A hosts.laptop.configuration` relies on: the user builds
+# what `nix-build -A hosts.<name>.configuration` relies on: the user builds
 # through the nix-daemon (the store belongs to root)
 check("nix-build --no-out-link --option substitute false -E 'derivation { name = \"t\"; system = \"x86_64-linux\"; builder = \"/bin/sh\"; args = [ \"-c\" \"echo ok > $out\" ]; }' | grep -q '^/nix/store/.*-t$'",
       "the user can nix-build (through the nix-daemon)", 180)
@@ -382,7 +401,7 @@ else:
     screenshot("mango")
     check(f"test \"$(stat -c %U /proc/$(pidof mango | cut -d' ' -f1))\" = {args.user}",
           "mango runs as the user, not root")
-    # mango-session: D-Bus session bus and session-commands (tests/site/hosts/testvm.nix)
+    # mango-session: D-Bus session bus and session-commands (tests/hosts/testvm.nix)
     check(f"test \"$(stat -c %U /proc/$(pidof dbus-daemon | cut -d' ' -f1))\" = {args.user}",
           "the session has a D-Bus session bus")
     for prog in ["pipewire", "wireplumber", "pipewire-pulse"]:
@@ -404,6 +423,8 @@ else:
     check(as_user("echo sixos-clip | wl-copy && sleep 1 && cliphist list | grep -q sixos-clip"),
           "the clipboard history records what is copied", soft=True)
     check(as_user("grim /tmp/shot.png && test -s /tmp/shot.png"), "grim takes a screenshot", soft=True)
+    check(as_user("notify-send sixos-test && sleep 2 && pidof mako"),
+          "a notification starts mako (over D-Bus)", 60, soft=True)
     portal_get = ("dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop "
                   "/org/freedesktop/portal/desktop org.freedesktop.DBus.Properties.Get "
                   "string:org.freedesktop.portal.{} string:version | grep -q uint32")

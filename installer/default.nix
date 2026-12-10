@@ -12,6 +12,7 @@
 , gnugrep
 , gnused
 , gnutar
+, findutils
 }:
 
 writeShellApplication {
@@ -30,6 +31,7 @@ writeShellApplication {
     gnugrep
     gnused
     gnutar
+    findutils
   ];
   text = builtins.readFile ./sixos-install.sh;
 }

@@ -1,43 +1,36 @@
-# Entry point.
+# sixos-laptop: install sixos on a laptop (README.md).
 #
-#   nix-build -A hosts.laptop.configuration   # the system for your laptop
-#   nix-build -A installer                    # the install script (run on the live USB)
-#   nix-build tests -A all                    # the automated tests (see tests/default.nix)
+# The machines' configuration is a separate repository, sixos-config
+# (https://github.com/MaezrFulldive/sixos-config): hosts, mixins, services,
+# pins.  The installer clones it to the new system's /etc/sixos.
 #
-# `config-dir` is a machine's configuration: a directory with hosts/<name>.nix
-# and, optionally, overlay.nix, globals.nix, subnets.nix, tags.nix and
-# by-name/.  Here it is ./site; on an installed machine it is /etc/sixos,
-# whose default.nix (nix/etc-sixos.nix) calls this file with itself.
-{ config-dir ? ./site }:
+#   nix-build -A installer       # the install script (scripts/install-on-live-usb builds it)
+#   nix-build tests -A all       # the automated tests (tests/default.nix)
+#
+# `config` is a checkout of sixos-config: by default the commit pinned in
+# config.json, which the tests use; the installer passes the one it installs.
+{ config ? import ./lib/pinned-config.nix
+, config-dir ? null   # the old interface, before the configuration moved out
+}:
+
+if config-dir != null then throw ''
+
+  sixos-laptop no longer holds the system configuration: it moved to its own
+  repository, sixos-config, which is cloned to /etc/sixos.  To switch over:
+
+    doas mv /etc/sixos /etc/sixos.old
+    doas git clone https://github.com/MaezrFulldive/sixos-config /etc/sixos
+    doas vim /etc/sixos/hosts/$(hostname).nix   # your settings from /etc/sixos.old/hosts/
+    sixos-rebuild switch
+
+  (https://github.com/MaezrFulldive/sixos-config/blob/main/docs/configuring.md#coming-from-an-older-install)
+'' else
 
 let
-  sources = import ./nix/sources.nix;
-
-  site = import sources.sixos-path {
-    inherit (sources) nixpkgs-path;
-
-    # sixos reads the site from ./nix/site, which takes the hosts and the
-    # optional files from config-dir (so config-dir needs only hosts/)
-    site-dir = ./nix/site;
-
-    # The final type check refers to a `site` type that sixos's types/ does
-    # not define, so it is turned off.
-    check-types = false;
-
-    # Services of our own, next to sixos's (docs/services.md), and the
-    # configuration's own
-    extra-by-name-dirs = [ ./by-name ]
-      ++ (if builtins.pathExists (config-dir + "/by-name") then [ (config-dir + "/by-name") ] else [ ]);
-
-    # Extra arguments available to every file under site/
-    extra-auto-args = {
-      inherit sources config-dir;
-      laptop-host = import ./nix/laptop.nix;
-    };
-  };
+  cfg = import config { };
 in
 {
-  inherit sources site;
-  inherit (site) hosts;   # lazy: building the installer doesn't evaluate the site
-  installer = sources.desktop-pkgs.callPackage ./installer { };
+  inherit config;
+  inherit (cfg) sources;
+  installer = cfg.sources.desktop-pkgs.callPackage ./installer { };
 }
