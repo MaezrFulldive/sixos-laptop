@@ -191,7 +191,7 @@ online() { curl -fsS --max-time 15 -o /dev/null https://cache.nixos.org/nix-cach
 if [ -z "$SYSTEM" ]; then
   until online; do
     if [ -n "$ASSUME_YES" ] || ! command -v nmtui >/dev/null; then
-      die "no internet connection.  Connect first (README.md, step 1), then run this again."
+      die "no internet connection.  Connect first, then run this again."
     fi
     note "no internet connection yet."
     yesno "Choose a Wi-Fi network now?" y || die "stopped; nothing was changed"
@@ -232,7 +232,7 @@ CONFIG=$(cd "$CONFIG" && pwd)
 # (the clone may belong to the live USB's user, this runs as root)
 CGIT=("$GIT" -c "safe.directory=$CONFIG" -C "$CONFIG")
 CONFIG_REV=$("${CGIT[@]}" rev-parse HEAD 2>/dev/null) \
-  || die "$CONFIG is not a git clone: clone sixos-config with git (README.md, step 2)"
+  || die "$CONFIG is not a git clone: get it with git clone"
 note "$CONFIG ($("${CGIT[@]}" log -1 --format='%h %s'))"
 
 # ---------------------------------------------------------------------------
@@ -503,12 +503,12 @@ if [ -z "$USE_HOST_FILE" ]; then
   # sixos-config.  (A list here went stale: it lacked the mixin that makes
   # the sound cards visible, added there later.)
   if [ "$DESKTOP" = true ]; then
-    profile_lines="  # What the machine is made of, in this order (docs/mixins.md): the
+    profile_lines="  # What the machine is made of, in this order (docs/configuring.md): the
   # desktop, sound, the touchscreen, fingerprint login, qutebrowser,
   # KeePassXC and Syncthing (profiles/laptop.nix), then what you add.
   mixins = profiles.laptop ++ (with mixins; ["
   else
-    profile_lines="  # What the machine is made of, in this order (docs/mixins.md).  For the
+    profile_lines="  # What the machine is made of, in this order (docs/configuring.md).  For the
   # desktop, make it profiles.laptop.
   mixins = profiles.common ++ (with mixins; ["
   fi
@@ -533,7 +533,7 @@ $keymap_line
     # More programs, from nixpkgs (search on https://search.nixos.org/packages):
     # packages = pkgs: with pkgs; [ thunderbird ];
 
-    # Programs that run while you're logged in (docs/services.md):
+    # Programs that run while you're logged in:
     # session-commands = [ "waybar" ];
 
     # Extra ly settings, see https://codeberg.org/fairyglade/ly (res/config.ini):

@@ -10,6 +10,7 @@
   settings = {
     username = "tester";
     timezone = "Europe/Berlin";
+    keyboard-layout = "de";
     root-disk-modules = [ "nvme" ];     # QEMU emulates an NVMe disk, like most laptops
     console = { device = "ttyS0"; baud = 115200; };   # serial port, read by the test
 

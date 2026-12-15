@@ -10,22 +10,7 @@
 #
 # `config` is a checkout of sixos-config: by default the commit pinned in
 # config.json, which the tests use; the installer passes the one it installs.
-{ config ? import ./lib/pinned-config.nix
-, config-dir ? null   # the old interface, before the configuration moved out
-}:
-
-if config-dir != null then throw ''
-
-  sixos-laptop no longer holds the system configuration: it moved to its own
-  repository, sixos-config, which is cloned to /etc/sixos.  To switch over:
-
-    doas mv /etc/sixos /etc/sixos.old
-    doas git clone https://github.com/MaezrFulldive/sixos-config /etc/sixos
-    doas vim /etc/sixos/hosts/$(hostname).nix   # your settings from /etc/sixos.old/hosts/
-    sixos-rebuild switch
-
-  (https://github.com/MaezrFulldive/sixos-config/blob/main/docs/configuring.md#coming-from-an-older-install)
-'' else
+{ config ? import ./lib/pinned-config.nix }:
 
 let
   cfg = import config { };
