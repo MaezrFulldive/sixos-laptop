@@ -178,11 +178,10 @@ while true; do
   note "there is no console keymap for \"$KEYBOARD\"."
   KEYBOARD=
 done
-# On a text console, type with it from here on.  (A terminal window has the
-# keyboard of its desktop.)
-case "$(tty 2>/dev/null || true)" in
-  /dev/tty[0-9]*) loadkeys -q "${KEYMAP:-$(keymap_for "$KEYBOARD")}" 2>/dev/null || true ;;
-esac
+# Type with it from here on.  This sets the text consoles' keyboard, named
+# outright because sudo may run us in a terminal of its own.  (A desktop's
+# terminal window isn't affected: it has the desktop's keyboard.)
+loadkeys -q -C /dev/tty0 "${KEYMAP:-$(keymap_for "$KEYBOARD")}" >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------------------
 # Network
