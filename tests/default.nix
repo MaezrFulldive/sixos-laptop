@@ -30,7 +30,9 @@
 # 3. `generated-host`: the host file the installer wrote in 1a evaluates.
 # 4. `etc-sixos`: the /etc/sixos the installer wrote in 1b (a clone of
 #    sixos-config, with hosts/testvm.nix) evaluates.
-# 5. `hosts`: every machine in sixos-config's hosts/ builds.
+# 5. `iso`: the installer image builds (not part of `all`: it is big, and has
+#    its own CI job).
+# 6. `hosts`: every machine in sixos-config's hosts/ builds.
 #
 # The test machine is tests/hosts/testvm.nix: sixos-config's mixins with
 # settings for the virtual hardware.
@@ -119,9 +121,13 @@ let
     SIXOS_USER_PASSWORD_HASH=$(openssl passwd -6 -salt sixostest ${user-password}) \
     SIXOS_WIFI_PASSPHRASE=test-passphrase \
       bash $R/scripts/install-on-live-usb $common --erase \
-        --host gen --user ${username} --desktop --qutebrowser \
+        --host gen --user ${username} --desktop --firefox \
+        --keyboard de --timezone Europe/Berlin \
         --wifi TestNet --ssh-key $TMPDIR/key.pub
     cp $C/hosts/gen.nix $out/gen.nix
+    grep -q 'profiles.laptop' $out/gen.nix
+    grep -q 'timezone = "Europe/Berlin";' $out/gen.nix
+    grep -q 'keyboard-layout = "de";' $out/gen.nix
     # (the reinstall below starts from the configuration as it was)
     rm $C/hosts/gen.nix
 
@@ -204,6 +210,7 @@ let
 
 in
 {
+  inherit (repo) iso;
   inherit install boot system updated-system generated-host etc-sixos hosts;
 
   all = pkgs.linkFarm "sixos-laptop-tests" {

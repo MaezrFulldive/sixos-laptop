@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install sixos on this computer from the NixOS live USB it is running.
+# Install sixos on this computer from the live USB it is running: our own
+# (iso/, where it starts by itself) or a NixOS one:
 #
 #   sudo ./scripts/install-on-live-usb
 #
@@ -32,8 +33,13 @@ Without options it asks for everything.  The options answer the questions:
                       next to this repository, cloned from --config-url if
                       it isn't there)
   --config-url URL    where to clone it from
-                      (default: https://github.com/MaezrFulldive/sixos-config)
+                      (default: asks; https://github.com/MaezrFulldive/sixos-config)
 
+  --keyboard LAYOUT   the keyboard, in xkb's names: us, de, gb ... (default: us)
+  --console-keymap MAP
+                      the console's, in kbd's names, when it isn't the one
+                      that goes with LAYOUT: de-latin1-nodeadkeys
+  --timezone ZONE     e.g. Europe/Berlin (default: UTC)
   --disk DEV          the disk to install on, e.g. /dev/nvme0n1 (`lsblk -d`)
   --keep              the disk has sixos on it already: reinstall, keeping its
                       Nix store, /home, passwords and Wi-Fi networks
@@ -45,8 +51,9 @@ Without options it asks for everything.  The options answer the questions:
   --uid N             your user id (default 1000, or the earlier install's)
   --desktop, --no-desktop
                       ly + mango and the desktop programs (default: yes)
-  --qutebrowser, --no-qutebrowser
-                      qutebrowser, mpv, yt-dlp, GStreamer ... (default: no)
+  --firefox, --no-firefox
+                      Firefox, next to qutebrowser, which the desktop always
+                      has (default: yes)
   --wifi SSID         a Wi-Fi network for the installed system (asks for the
                       passphrase); may be given several times
   --no-wifi           don't ask about Wi-Fi, and don't copy the live USB's
@@ -68,13 +75,13 @@ step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-CONFIG='' CONFIG_URL=https://github.com/MaezrFulldive/sixos-config
+CONFIG='' CONFIG_URL='' DEFAULT_CONFIG_URL=https://github.com/MaezrFulldive/sixos-config
 MNT=/mnt
 PROBE=/run/sixos-install-probe
 
 DISK='' MODE='' HOST='' USE_HOST_FILE='' USERNAME='' USER_UID=''
 answer='' ssid=''
-DESKTOP='' QUTEBROWSER='' NO_WIFI='' KEEP_PASSWORDS='' SSH_KEY='' ASSUME_YES='' NO_NVRAM=''
+DESKTOP='' FIREFOX='' KEYBOARD='' KEYMAP='' TIMEZONE='' NO_WIFI='' KEEP_PASSWORDS='' SSH_KEY='' ASSUME_YES='' NO_NVRAM=''
 INSTALLER='' SYSTEM=''
 WIFI_SSIDS=()
 while [ $# -gt 0 ]; do
@@ -90,8 +97,11 @@ while [ $# -gt 0 ]; do
     --uid) USER_UID=$2; shift 2 ;;
     --desktop) DESKTOP=true; shift ;;
     --no-desktop) DESKTOP=false; shift ;;
-    --qutebrowser) QUTEBROWSER=true; shift ;;
-    --no-qutebrowser) QUTEBROWSER=false; shift ;;
+    --firefox) FIREFOX=true; shift ;;
+    --no-firefox) FIREFOX=false; shift ;;
+    --keyboard) KEYBOARD=$2; shift 2 ;;
+    --console-keymap) KEYMAP=$2; shift 2 ;;
+    --timezone) TIMEZONE=$2; shift 2 ;;
     --wifi) WIFI_SSIDS+=("$2"); shift 2 ;;
     --no-wifi) NO_WIFI=1; shift ;;
     --keep-passwords) KEEP_PASSWORDS=1; shift ;;
@@ -141,12 +151,53 @@ printf '\033[1msixos installer\033[0m  (Ctrl+C stops it; nothing is changed unti
 [ -d /sys/firmware/efi ] || note "warning: this live USB was not booted with UEFI; the installed system needs UEFI to boot"
 
 # ---------------------------------------------------------------------------
+# Keyboard: first, because the Wi-Fi passphrase and the passwords are typed
+# on it
+# ---------------------------------------------------------------------------
+# the console's keymap for an xkb layout (sixos-config's
+# mixins/base/keyboard.nix has the same list)
+keymap_for() {
+  case "${1%%,*}" in
+    gb) echo uk ;; latam) echo la-latin1 ;; se) echo sv-latin1 ;; jp) echo jp106 ;;
+    br) echo br-abnt2 ;; pt) echo pt-latin1 ;; be) echo be-latin1 ;; *) echo "${1%%,*}" ;;
+  esac
+}
+# does kbd have this keymap?  (only known where loadkeys is)
+keymap_ok() {
+  command -v loadkeys >/dev/null || return 0
+  loadkeys --bkeymap --unicode "$1" >/dev/null 2>&1
+}
+while true; do
+  asked=''
+  if [ -z "$KEYBOARD" ]; then
+    asked=1
+    ask KEYBOARD "Keyboard layout (us, de, fr, gb, es, se ...):" us
+  fi
+  if [[ "$KEYBOARD" =~ ^[a-z][a-z,]*$ ]] && keymap_ok "${KEYMAP:-$(keymap_for "$KEYBOARD")}"; then break; fi
+  [ -n "$asked" ] && [ -z "$ASSUME_YES" ] || die "--keyboard $KEYBOARD: no console keymap goes with it; name one with --console-keymap"
+  note "there is no console keymap for \"$KEYBOARD\"."
+  KEYBOARD=
+done
+# On a text console, type with it from here on.  (A terminal window has the
+# keyboard of its desktop.)
+case "$(tty 2>/dev/null || true)" in
+  /dev/tty[0-9]*) loadkeys -q "${KEYMAP:-$(keymap_for "$KEYBOARD")}" 2>/dev/null || true ;;
+esac
+
+# ---------------------------------------------------------------------------
 # Network
 # ---------------------------------------------------------------------------
+online() { curl -fsS --max-time 15 -o /dev/null https://cache.nixos.org/nix-cache-info 2>/dev/null; }
 if [ -z "$SYSTEM" ]; then
-  if ! curl -fsS --max-time 15 -o /dev/null https://cache.nixos.org/nix-cache-info; then
-    die "no internet connection.  Connect first (README.md, step 1), then run this again."
-  fi
+  until online; do
+    if [ -n "$ASSUME_YES" ] || ! command -v nmtui >/dev/null; then
+      die "no internet connection.  Connect first (README.md, step 1), then run this again."
+    fi
+    note "no internet connection yet."
+    yesno "Choose a Wi-Fi network now?" y || die "stopped; nothing was changed"
+    nmtui connect </dev/tty >/dev/tty || true
+    sleep 3
+  done
 fi
 
 # ---------------------------------------------------------------------------
@@ -163,6 +214,11 @@ fi
 if [ -z "$CONFIG" ]; then
   CONFIG=$(dirname "$ROOT")/sixos-config
   if [ ! -e "$CONFIG" ]; then
+    if [ -z "$CONFIG_URL" ]; then
+      note "If you have a fork of sixos-config, give its address, so that you can save"
+      note "your changes there.  Otherwise press Enter."
+      ask CONFIG_URL "Configuration:" "$DEFAULT_CONFIG_URL"
+    fi
     note "cloning $CONFIG_URL to $CONFIG"
     "$GIT" clone -q "$CONFIG_URL" "$CONFIG" || die "could not clone $CONFIG_URL"
     # (this runs with sudo: the clone is the live USB user's, to edit and commit)
@@ -188,7 +244,12 @@ LIVE_DISK=
 for m in /iso /nix/.ro-store /run/rootfsbase; do
   src=$(findmnt -n -o SOURCE "$m" 2>/dev/null | head -n 1 || true)
   case "$src" in
-    /dev/*) LIVE_DISK=/dev/$(lsblk -n -o PKNAME "$src" 2>/dev/null | head -n 1); break ;;
+    /dev/*)
+      # the disk that partition is on; or the disk itself, which is what is
+      # mounted when the image was written straight to the stick (or a CD)
+      parent=$(lsblk -d -n -o PKNAME "$src" 2>/dev/null | head -n 1 || true)
+      if [ -n "$parent" ]; then LIVE_DISK=/dev/$parent; else LIVE_DISK=$(readlink -f "$src"); fi
+      break ;;
   esac
 done
 mapfile -t CANDIDATES < <(lsblk -d -n -p -o NAME,TYPE | awk '$2 == "disk" { print $1 }' \
@@ -264,7 +325,7 @@ step "This machine"
 [[ "$HOST" =~ ^[a-z][a-z0-9-]*$ ]] || die "the host name may only have lowercase letters, digits and -"
 HOST_FILE=$CONFIG/hosts/$HOST.nix
 
-if [ -f "$HOST_FILE" ] && [ -z "$USE_HOST_FILE" ] && [ -z "$DESKTOP$QUTEBROWSER$USERNAME" ]; then
+if [ -f "$HOST_FILE" ] && [ -z "$USE_HOST_FILE" ] && [ -z "$DESKTOP$FIREFOX$USERNAME" ]; then
   if ! grep -q -E '^\s*mixins\s*=' "$HOST_FILE"; then
     note "hosts/$HOST.nix is in an old format (without \`mixins = ...\`), so it is rewritten."
   else
@@ -287,9 +348,9 @@ if [ -n "$USE_HOST_FILE" ]; then
   USERNAME=$file_user
   USER_UID=$(sed -n 's/^[[:space:]]*uid[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' "$HOST_FILE" | head -n 1)
   # (only for the summary: the mixins listed one per line, as the installer
-  # writes them, or sixos-config's laptop profile, which has both)
+  # writes them, or sixos-config's laptop profile, which has the desktop)
   if grep -q -E '^\s*desktop\b|profiles\.laptop\b' "$HOST_FILE"; then DESKTOP=true; else DESKTOP=false; fi
-  if grep -q -E '^\s*qutebrowser\b|profiles\.laptop\b' "$HOST_FILE"; then QUTEBROWSER=true; else QUTEBROWSER=false; fi
+  if grep -q -E '^\s*firefox\b' "$HOST_FILE"; then FIREFOX=true; else FIREFOX=false; fi
   mapfile -t DISK_MODULES < <(sed -n 's/^[[:space:]]*root-disk-modules[[:space:]]*=[[:space:]]*\[\(.*\)\].*/\1/p' "$HOST_FILE" | tr -d '"' | tr ' ' '\n' | grep . || true)
 else
   [ -n "$USERNAME" ] || ask USERNAME "Your user name:" "$OLD_USER"
@@ -299,17 +360,29 @@ else
     USER_UID=$OLD_UID
   fi
   if [ -z "$DESKTOP" ]; then
-    if yesno "Install the desktop (ly + mango, foot, rofi, sound, screenshots, ...)?" y; then DESKTOP=true; else DESKTOP=false; fi
+    if yesno "Install the desktop (ly + mango, a menu, sound, screenshots, qutebrowser ...)?" y; then DESKTOP=true; else DESKTOP=false; fi
   fi
-  if [ -z "$QUTEBROWSER" ]; then
-    QUTEBROWSER=false
-    if [ "$DESKTOP" = true ] && yesno "Install qutebrowser (with mpv, yt-dlp, GStreamer, spell checking; about 1 GB more)?" n; then
-      QUTEBROWSER=true
+  if [ -z "$FIREFOX" ]; then
+    FIREFOX=false
+    if [ "$DESKTOP" = true ] && yesno "Install Firefox too?" y; then FIREFOX=true; fi
+  fi
+  # a name from the tz database, which a live USB has in /etc/zoneinfo
+  zones=/etc/zoneinfo
+  while true; do
+    asked=''
+    if [ -z "$TIMEZONE" ]; then
+      asked=1
+      ask TIMEZONE "Timezone (Europe/Berlin, America/New_York ...; part of a name lists them):" UTC
     fi
-  fi
+    if [[ "$TIMEZONE" =~ ^[A-Za-z][A-Za-z0-9/_+-]*$ ]] && { [ ! -d "$zones" ] || [ -f "$zones/$TIMEZONE" ]; }; then break; fi
+    [ -n "$asked" ] && [ -z "$ASSUME_YES" ] || die "--timezone: there is no timezone called $TIMEZONE"
+    note "there is no timezone called \"$TIMEZONE\".  Similar:"
+    (cd "$zones" && find -L . -type f | sed 's|^\./||' | grep -v -E '^(posix|right)/' | grep -i -F -- "${TIMEZONE// /_}" | sort | head -n 15 | sed 's/^/      /') || true
+    TIMEZONE=
+  done
 fi
 USER_UID=${USER_UID:-1000}
-[ "$DESKTOP" = true ] || QUTEBROWSER=false
+[ "$DESKTOP" = true ] || FIREFOX=false
 
 # ---------------------------------------------------------------------------
 # Wi-Fi
@@ -393,7 +466,9 @@ note "host:         $HOST  (hosts/$HOST.nix, $how)"
 note "config:       $CONFIG (becomes /etc/sixos)"
 note "user:         $USERNAME (uid $USER_UID)"
 note "desktop:      $desk"
-note "qutebrowser:  $( [ "$QUTEBROWSER" = true ] && echo yes || echo no)"
+note "Firefox:      $( [ "$FIREFOX" = true ] && echo yes || echo no)"
+[ -n "$USE_HOST_FILE" ] || note "keyboard:     $KEYBOARD${KEYMAP:+ (console: $KEYMAP)}"
+[ -n "$USE_HOST_FILE" ] || note "timezone:     $TIMEZONE"
 note "disk drivers: ${DISK_MODULES[*]}"
 note "Wi-Fi:        ${WIFI_NAMES[*]:-(none)}$( [ "$MODE" != keep ] || echo " + the earlier install's")"
 if [ -z "$ASSUME_YES" ]; then
@@ -422,24 +497,36 @@ if [ -z "$USE_HOST_FILE" ]; then
   modules=$(printf '"%s" ' "${DISK_MODULES[@]}")
   uid_line=
   [ "$USER_UID" = 1000 ] || uid_line="    uid = $USER_UID;"
-  desktop_lines="    # desktop      # ly + mango, sound, screenshots, clipboard, portals
-    # firefox      # with DRM for streaming"
+  keymap_line=
+  [ -z "$KEYMAP" ] || keymap_line="    console-keymap = \"$KEYMAP\";"
+  # The profiles, not a list of mixins: what a laptop needs is decided in
+  # sixos-config.  (A list here went stale: it lacked the mixin that makes
+  # the sound cards visible, added there later.)
   if [ "$DESKTOP" = true ]; then
-    desktop_lines="    desktop        # ly + mango, sound, screenshots, clipboard, portals
-    firefox        # with DRM for streaming"
+    profile_lines="  # What the machine is made of, in this order (docs/mixins.md): the
+  # desktop, sound, the touchscreen, fingerprint login, qutebrowser,
+  # KeePassXC and Syncthing (profiles/laptop.nix), then what you add.
+  mixins = profiles.laptop ++ (with mixins; ["
+  else
+    profile_lines="  # What the machine is made of, in this order (docs/mixins.md).  For the
+  # desktop, make it profiles.laptop.
+  mixins = profiles.common ++ (with mixins; ["
   fi
-  qutebrowser_line="    # qutebrowser  # with mpv + yt-dlp, GStreamer, spell checking and pdf.js"
-  [ "$QUTEBROWSER" != true ] || qutebrowser_line="    qutebrowser    # with mpv + yt-dlp, GStreamer, spell checking and pdf.js"
+  firefox_line="    # firefox      # with DRM for streaming"
+  [ "$FIREFOX" != true ] || firefox_line="    firefox        # with DRM for streaming"
   cat > "$HOST_FILE" <<EOF
 # This machine.  The file name ("$HOST") is its host name.  Written by
 # sixos-laptop's installer on $(date +%Y-%m-%d); change anything here, then run
 # \`sixos-rebuild switch\` (docs/configuring.md).
-{ mixins, ... }:
+{ mixins, profiles, ... }:
 
 {
   settings = {
     username = "$USERNAME";
 $uid_line
+    timezone = "$TIMEZONE";
+    keyboard-layout = "$KEYBOARD";
+$keymap_line
     # kernel modules the initrd needs to find the root disk (detected)
     root-disk-modules = [ ${modules}];
 
@@ -453,24 +540,22 @@ $uid_line
     # ly-settings = { animation = "matrix"; bigclock = "en"; };
   };
 
-  # What the machine is made of, in this order (docs/mixins.md)
-  mixins = with mixins; [
-    base           # users, doas, /etc, the clock, the nix-daemon, sixos-rebuild
-    boot-uefi      # GRUB, the kernel and firmware, the root disk
-    network        # NetworkManager (nmtui)
-    rescue-tools   # git, curl, ssh, w3m, disk tools ...
-$desktop_lines
-$qutebrowser_line
-
+$profile_lines
+$firefox_line
+    # dev          # Helix, Rust and C, Claude Code
+    # art          # Krita, GIMP, Blender, Septabee
+    # discord
     # sshd         # to push updates from another computer
 
     # Anything else, as an inline mixin, e.g. a service:
     # ({ host, ... }: {
     #   targets.earlyoom.__assign = host.services.earlyoom { };
     # })
-  ];
+  ]);
 }
 EOF
+  # (the settings that weren't needed left empty lines)
+  sed -i '/^$/N;/^\n$/D' "$HOST_FILE"
   cat "$HOST_FILE"
   [ -z "${SUDO_UID:-}" ] || chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$HOST_FILE"
 fi
@@ -559,7 +644,7 @@ step "Done"
 note "Remove the USB stick and reboot (\`reboot\`)."
 if [ "$DESKTOP" = true ]; then note "Log in on ly (tty1); a text console with a root login is on tty2."; fi
 note "Your configuration is /etc/sixos, a clone of sixos-config: change hosts/$HOST.nix"
-note "there (with doas), then run \`sixos-rebuild switch\` (sixos-config's docs/configuring.md)."
+note "there, then run \`sixos-rebuild switch\` (sixos-config's docs/configuring.md)."
 note "Wi-Fi: \`nmtui\`."
 if [ -n "$CHANGES" ]; then
   note "/etc/sixos has changes that aren't committed (\`git -C /etc/sixos status\`): commit"

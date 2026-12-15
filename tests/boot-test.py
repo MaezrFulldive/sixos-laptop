@@ -46,6 +46,9 @@ cmd = [
     # gateway and a DNS server; the Nix build sandbox has no network, so
     # nothing goes anywhere.)
     "-nic", "user,model=virtio-net-pci",
+    # a sound card
+    "-audiodev", "none,id=snd",
+    "-device", "ich9-intel-hda", "-device", "hda-output,audiodev=snd",
     "-serial", "stdio",
     "-monitor", f"unix:{monitor_path},server=on,wait=off",
 ] + (["-enable-kvm", "-cpu", "host"] if KVM else [])
@@ -253,8 +256,8 @@ login("root", args.root_password, wait_for_prompt=False)
 check("test \"$(id -u)\" = 0", "root logged in with the root password")
 
 for svc in ["seatd", "run-user", "pam-helpers", "ly", "earlyoom", "etc-ssl", "nix-daemon",
-            "dbus", "wpa-supplicant", "networkmanager", "backlight", "keyring-wrapper",
-            "esp-modules"]:
+            "dbus", "wpa-supplicant", "networkmanager", "backlight", "sound-cards",
+            "sixos-config-owner", "esp-modules"]:
     wait_until(f"s6-rc -a list | grep -qx '{svc}'", f"service {svc} is up", 120)
 wait_until("pidof ly", "ly is running", 60)
 
@@ -263,8 +266,8 @@ check(f"grep -q '^{args.user}:x:' /etc/passwd", "/etc/passwd points at /etc/shad
 check("test ! -e /run/current-system/etc/shadow", "no password hashes in the Nix store")
 check(f"test \"$(stat -c %u /run/user/{args.uid})\" = {args.uid}", "/run/user/<uid> exists")
 check("grep -qx 'permit :wheel' /etc/doas.conf", "doas.conf requires a password")
-check("test \"$(stat -c %U /etc/sixos/hosts/testvm.nix)\" = root && test -f /etc/sixos/default.nix && test -d /etc/sixos/mixins && test -d /etc/sixos/.git",
-      "the configuration is in /etc/sixos, a git clone of sixos-config owned by root")
+check(f"test \"$(stat -c %U /etc/sixos/hosts/testvm.nix)\" = {args.user} && test -f /etc/sixos/default.nix && test -d /etc/sixos/mixins && test -d /etc/sixos/.git",
+      "the configuration is in /etc/sixos, a git clone of sixos-config that belongs to the user (the installer leaves it root's; sixos-config-owner)")
 check("grep -q ssh-ed25519 /root/.ssh/authorized_keys", "the --ssh-key was installed")
 check("ls /run/booted-system/firmware/lib/firmware/iwlwifi-*.zst | head -n 1 | grep -q zst",
       "the firmware is zstd-compressed")
@@ -327,8 +330,8 @@ logout()
 
 login(args.user, args.user_password)
 check("test \"$(id -un)\" = " + args.user, "user logged in with their password")
-check("! touch /etc/sixos/hosts/testvm.nix 2>/dev/null && ! touch /etc/sixos/new 2>/dev/null",
-      "the user can't change /etc/sixos without doas")
+check("touch /etc/sixos/hosts/testvm.nix && touch /etc/sixos/new && rm /etc/sixos/new",
+      "the user can change /etc/sixos without doas")
 check("git -C /etc/sixos log -1 --format=%s | grep -qx stand-in && git -C /etc/sixos status --porcelain >/dev/null",
       "the user can use git in /etc/sixos (git log, git status)")
 check("nmcli -t general permissions | grep -q '^org.freedesktop.NetworkManager.network-control:yes$'",
@@ -404,6 +407,8 @@ else:
     # mango-session: D-Bus session bus and session-commands (tests/hosts/testvm.nix)
     check(f"test \"$(stat -c %U /proc/$(pidof dbus-daemon | cut -d' ' -f1))\" = {args.user}",
           "the session has a D-Bus session bus")
+    check(f"test \"$(tr '\\0' '\\n' < /proc/$(pidof mango | cut -d' ' -f1)/environ | grep '^TZ=')\" = TZ=Europe/Berlin",
+          "the session is on the configured timezone", soft=True)
     for prog in ["pipewire", "wireplumber", "pipewire-pulse"]:
         check(f"test \"$(stat -c %U /proc/$(pidof {prog} | cut -d' ' -f1))\" = {args.user}",
               f"sound: {prog} runs as the user", soft=True)
@@ -422,6 +427,9 @@ else:
 
     check(as_user("echo sixos-clip | wl-copy && sleep 1 && cliphist list | grep -q sixos-clip"),
           "the clipboard history records what is copied", soft=True)
+    # with no card it can see, PipeWire has only a "Dummy Output"
+    check(as_user("for i in $(seq 30); do pw-cli ls Node 2>/dev/null | grep -q 'node.name = .alsa_output' && exit 0; sleep 1; done; exit 1"),
+          "PipeWire found the sound card", 60, soft=True)
     check(as_user("grim /tmp/shot.png && test -s /tmp/shot.png"), "grim takes a screenshot", soft=True)
     check(as_user("notify-send sixos-test && sleep 2 && pidof mako"),
           "a notification starts mako (over D-Bus)", 60, soft=True)
@@ -429,10 +437,10 @@ else:
                   "/org/freedesktop/portal/desktop org.freedesktop.DBus.Properties.Get "
                   "string:org.freedesktop.portal.{} string:version | grep -q uint32")
     check(as_user(portal_get.format("Screenshot")), "the screenshot portal works (xdg-desktop-portal-wlr)", 90, soft=True)
-    check(as_user(portal_get.format("FileChooser")), "the file chooser portal works (xdg-desktop-portal-gtk)", 90, soft=True)
+    check(as_user(portal_get.format("FileChooser")), "the file chooser portal works (xdg-desktop-portal-termfilechooser)", 90, soft=True)
     check(as_user("dbus-send --session --print-reply --dest=org.freedesktop.secrets /org/freedesktop/secrets "
-                  "org.freedesktop.DBus.Peer.Ping >/dev/null && pidof gnome-keyring-daemon"),
-          "the keyring starts on demand", 60, soft=True)
+                  "org.freedesktop.DBus.Peer.Ping >/dev/null && pgrep -f '[k]eepassxc'"),
+          "KeePassXC is the keyring", 60, soft=True)
     code, out = run(as_user("QT_QPA_PLATFORM=offscreen timeout 120 qutebrowser --version 2>/dev/null | grep -m 1 'qutebrowser v'"), 150)
     if code == 0 and "qutebrowser v" in out:
         print("\n### ok: qutebrowser runs", flush=True)

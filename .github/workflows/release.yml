@@ -1,0 +1,44 @@
+name: Release
+
+# A tag v* builds the installer image (iso/) and puts it in a GitHub release,
+# as a draft: try it on a computer, then publish it by hand.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:   # builds it, keeps it as an artifact, releases nothing
+
+permissions:
+  contents: write
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-nix
+
+      - name: Build the installer image
+        run: |
+          nix-build -A iso
+          mkdir out
+          cp -L result/iso/*.iso out/
+          cd out
+          sha256sum *.iso | tee SHA256SUMS
+          # a file in a GitHub release must be smaller than 2 GiB
+          test "$(stat -c %s ./*.iso)" -lt 2147483648
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: sixos-installer
+          path: out/
+          compression-level: 0
+
+      - name: Draft the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --draft --prerelease \
+            --title "$GITHUB_REF_NAME" --generate-notes

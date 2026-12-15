@@ -42,6 +42,15 @@ jobs:
           path: test-output/
           if-no-files-found: ignore
 
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-nix
+      - name: Build the installer image
+        run: nix-build -A iso
+
   links:
     runs-on: ubuntu-latest
     steps:

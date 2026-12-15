@@ -17,11 +17,12 @@ it. This repository has the installer, this guide and the VM test.
 What you end up with:
 
 - **ly** login screen on tty1 that starts the **mango** Wayland compositor,
-  with what mango's defaults expect: foot, rofi, sound (PipeWire),
-  screenshots, clipboard history, portals, a keyring (or no desktop at all)
-- **Firefox**, which plays DRM-protected streams (Netflix, Spotify ...);
-  optionally **qutebrowser** too, with mpv, yt-dlp, GStreamer, spell
-  checking and its PDF viewer
+  with what mango's defaults expect: foot, a menu, sound (PipeWire),
+  screenshots, clipboard history, a screen locker, portals, KeePassXC as the
+  keyring (or no desktop at all)
+- **qutebrowser**, with mpv, yt-dlp, GStreamer, spell checking and its PDF
+  viewer; optionally **Firefox** too, which plays DRM-protected streams
+  (Netflix, Spotify ...)
 - the clock kept right by **chrony** (a wrong clock breaks every https site)
 - **NetworkManager** (`nmtui`) for Wi-Fi and wired networks, and enough tools
   to repair the system from its own console: vim, git, curl, ssh, w3m, disk
@@ -56,9 +57,9 @@ What you end up with:
   - passwords work for root and the user, and survive the reinstall
   - `doas` asks for a password and rejects a wrong one
   - NetworkManager gets an address by DHCP and has the Wi-Fi networks
-  - `/etc/sixos` is a git clone of sixos-config, owned by root
-  - logging in through ly starts mango (a screenshot is saved), with sound,
-    portals, the keyring and the clipboard history working
+  - `/etc/sixos` is a git clone of sixos-config that belongs to the user
+  - logging in through ly starts mango (a screenshot is saved), with a sound
+    card, portals, the keyring and the clipboard history working
   - switching to a changed configuration works
   - `poweroff` powers off instead of rebooting
 
@@ -68,14 +69,13 @@ What you end up with:
 
 ## 0. Before you start
 
-Everything happens on the laptop itself, booted from a **NixOS live USB**.
-The live USB already has `nix`; you only use it for the install and don't
-install NixOS. sixos becomes the only system on the disk.
+Everything happens on the laptop itself, booted from a **live USB**:
+our installer image, or an ordinary NixOS one. sixos becomes the only system on the disk.
 
 - **UEFI only.** Turn off **Secure Boot** in the laptop's firmware settings.
   The kernel and GRUB are not signed.
-- **Internet access** is needed during the install (about 2 GB, 3 GB with
-  qutebrowser, downloaded from cache.nixos.org straight onto the laptop's
+- **Internet access** is needed during the install (several GB,
+  downloaded from cache.nixos.org straight onto the laptop's
   disk).
 - **Almost nothing is compiled.** The kernel, firmware, nix, mesa, ly, mango
   and the programs come prebuilt. Only a few small packages that sixos
@@ -85,61 +85,63 @@ install NixOS. sixos becomes the only system on the disk.
   that stopped halfway), the installer offers to **reuse** it: it keeps the
   Nix store (nothing is downloaded or compiled twice), `/home`, the
   passwords and the Wi-Fi networks, and replaces the rest.
-- **Not included yet:** disk encryption, a screen locker, Bluetooth, and
+- **Not included yet:** disk encryption, Bluetooth, and
   sshd (the `sshd` mixin adds it).
 
 ---
 
 ## 1. Boot the live USB and connect
 
-1. Download a **NixOS ISO** from <https://nixos.org/download/>. The
-   graphical one makes Wi-Fi easy (and the installer takes the network you
-   connect to over to the new system); the **minimal** one is much smaller.
-   Write it to a USB stick from any Linux computer (check `/dev/sdX` with
+1. Download **`sixos-installer-x86_64-linux.iso`** from
+   [Releases](https://github.com/MaezrFulldive/sixos-laptop/releases), or
+   build it on any computer with Nix: `nix-build -A iso`, then it is in
+   `result/iso/`.
+2. Write it to a USB stick from any Linux computer (check `/dev/sdX` with
    `lsblk` first; everything on it is erased):
-   `sudo dd if=nixos-*.iso of=/dev/sdX bs=4M status=progress oflag=sync`
-2. Boot the laptop from it and connect to the internet. Ethernet or USB
-   tethering from a phone needs no setup. Wi-Fi: the network icon on the
-   graphical ISO; on the minimal one, see
-   [networking in the NixOS manual](https://nixos.org/manual/nixos/stable/#sec-installation-manual-networking).
+   `sudo dd if=sixos-installer-x86_64-linux.iso of=/dev/sdX bs=4M status=progress oflag=sync`
+3. Boot the laptop from it. The installer starts by itself, asks for your
+   keyboard, and lets you choose a Wi-Fi network if there is no cable.
+
+Skip to [step 3](#3-install). `sixos-setup` starts the installer again if
+you left it.
 
 ---
 
-## 2. Get the two repositories
+## 2. Or: from a NixOS live USB
 
-Open a terminal on the live USB:
+The same installer runs on any [NixOS ISO](https://nixos.org/download/).
+Connect to the internet, open a terminal, and:
 
 ```sh
 nix-shell -p git
 git clone https://github.com/MaezrFulldive/sixos-laptop.git
-git clone https://github.com/MaezrFulldive/sixos-config.git
 cd sixos-laptop
+sudo ./scripts/install-on-live-usb
 ```
 
-`sixos-config` is the configuration that gets installed. If this laptop is
-already in it (`hosts/<name>.nix`), the installer offers to use that file.
-To change something before installing, edit the clone now. (Skip its
-`git clone`, and the installer clones it next to `sixos-laptop` itself.)
+The configuration that gets installed, `sixos-config`, is cloned next to
+`sixos-laptop`. To change something before installing, clone it there
+yourself and edit it first. If this laptop is already in it
+(`hosts/<name>.nix`), the installer offers to use that file.
 
 ---
 
 ## 3. Install
 
-```sh
-sudo ./scripts/install-on-live-usb
-```
-
 It asks, with the answer in `[brackets]` taken when you press Enter:
 
 | question | |
 | --- | --- |
+| keyboard layout | `us`, `de`, `fr` ...; used from here on, at the login screen and on the desktop |
+| configuration | your fork of sixos-config, if you have one, so that you can save your changes |
 | which disk | the live USB itself isn't offered |
 | reuse the sixos already on it? | only asked if there is one |
 | host name | `laptop`; also the name of your host file in sixos-config, `hosts/laptop.nix` |
 | use the existing host file? | only asked if sixos-config already has `hosts/<host>.nix`; "no" rewrites it from the next answers |
 | your user name | |
 | install the desktop? | ly + mango and its programs; "no" gives a text console |
-| install qutebrowser? | with mpv, yt-dlp, GStreamer, spell checking |
+| install Firefox too? | next to qutebrowser |
+| timezone | `Europe/Berlin`, say; part of a name lists the ones that match |
 | Wi-Fi networks | the ones the live USB is connected to are offered; add more by name |
 
 It writes your answers to `hosts/<host>.nix` in the sixos-config clone (it
@@ -153,7 +155,7 @@ and runs on its own:
    `/home` and `/root`
 2. writes `/etc/shadow`, the Wi-Fi networks and ssh host keys, and
    `/etc/sixos` on the new disk: a copy of the sixos-config clone, `.git`
-   and all, owned by root
+   and all (it becomes yours at the first boot)
 3. builds the system **directly into the disk's `/nix/store`**, so the
    downloads land on the disk, not in the live USB's memory
 4. copies the kernel and initrd to the ESP and installs GRUB (also at the
@@ -182,7 +184,9 @@ When it says it's done, type `reboot` and remove the USB stick.
    | keys | |
    | --- | --- |
    | `Alt+Return` | foot terminal |
-   | `Alt+Space` | rofi launcher |
+   | `Alt+Space` | launcher |
+   | `Super+A` | the menu: everything else is in it |
+   | `Super+X` | lock, log out, suspend, reboot, power off |
    | `Alt+Q` | close a window |
    | `Print` | screenshot of an area, to annotate in satty (saved to `~/Pictures/Screenshots`) |
    | `Shift+Print` | the whole screen, to the clipboard |
@@ -199,11 +203,10 @@ When it says it's done, type `reboot` and remove the USB stick.
 
 **Your configuration** is **`/etc/sixos`**, sixos's `/etc/nixos`: a git
 clone of [sixos-config](https://github.com/MaezrFulldive/sixos-config), with
-this machine in `hosts/<host>.nix`. It belongs to root, so changing it takes
-`doas`:
+this machine in `hosts/<host>.nix`. It belongs to you:
 
 ```sh
-doas vim /etc/sixos/hosts/<host>.nix     # change something
+vim /etc/sixos/hosts/<host>.nix     # change something
 sixos-rebuild switch          # build it, switch to it, and boot it from now on
 ```
 
@@ -211,7 +214,7 @@ If the installer wrote a new host file, it isn't committed yet: commit it in
 `/etc/sixos` and push it, so the next install and your other machines have
 it ([how](https://github.com/MaezrFulldive/sixos-config/blob/main/docs/configuring.md#keeping-your-changes)).
 
-Programs you add appear in `PATH` (and in rofi) as soon as `switch` is done.
+Programs you add appear in `PATH` (and in the launcher) as soon as `switch` is done.
 
 Useful commands:
 
@@ -360,9 +363,10 @@ that matters, set a GRUB password (`grub-mkpasswd-pbkdf2`, then
 | --- | --- |
 | [`scripts/install-on-live-usb`](scripts/install-on-live-usb) | the install command from step 3 |
 | [`installer/sixos-install.sh`](installer/sixos-install.sh) | the part of it that partitions, writes `/etc` and installs GRUB |
+| [`iso/`](iso) | the live USB image that starts it; a `v*` tag builds one and drafts a release |
 | [`config.json`](config.json) | the sixos-config commit the tests use, updated weekly |
 | [`tests/`](tests) | the VM test, and its test machine [`tests/hosts/testvm.nix`](tests/hosts/testvm.nix) (sixos-config's mixins, for QEMU); run it with `nix-build tests -A all` |
-| [`default.nix`](default.nix) | `nix-build -A installer` |
+| [`default.nix`](default.nix) | `nix-build -A installer`, `nix-build -A iso` |
 
 Everything that makes up the installed system (the mixins, the services,
 the pins, the patches to sixos) is in
